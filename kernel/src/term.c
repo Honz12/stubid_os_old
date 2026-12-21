@@ -1,4 +1,5 @@
 #include "term.h"
+#include "keyboard.h"
 
 #define TERM_WIDTH 80
 #define TERM_HEIGHT 25
@@ -133,6 +134,16 @@ static void term_send(void *data, size_t size, struct io_stream *stream) {
 	}
 }
 
+static void term_get(void *dest, size_t size, struct io_stream *stream) {
+	(void)stream;
+	if (!dest || size == 0) return;
+
+	char *out = (char *)dest;
+	for (size_t i = 0; i < size; i++) {
+		out[i] = keyboard_getc();
+	}
+}
+
 static void term_flush(struct io_stream *stream) {
 	if (stream->data_size != sizeof(struct term_data)) return;
 	struct term_data *term = (struct term_data*)stream->data;
@@ -168,7 +179,7 @@ void init_term(struct io_stream *stream, struct limine_framebuffer *fb, struct r
 
 	stream->send = &term_send;
 	stream->flush = &term_flush;
-	stream->get = NULL;
+	stream->get = &term_get;
 }
 
 void term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg) {

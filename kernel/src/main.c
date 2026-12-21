@@ -48,6 +48,33 @@ static noreturn void hcf(void) {
 	}
 }
 
+void readln(char *buffer, size_t size) {
+	if (!buffer || size == 0) return;
+	buffer[0] = 0;
+	uint32_t p = 0;
+
+	while (1) {
+		char c = getc();
+		putc(c);
+		if (c == '\n') {
+			buffer[p] = 0;
+			return;
+		}
+		else if (c == '\b') {
+			if (p > 0) {
+				p--;
+				buffer[p] = 0;
+			}
+		}
+		else if (c != 0) {
+			if (p < size - 1) {
+				buffer[p] = c;
+				p++;
+			}
+		}
+	}
+}
+
 // The following will be our kernel's entry point. If renaming kmain() to
 // something else, make sure to change the linker script accordingly.
 void kmain(void) {
@@ -119,11 +146,11 @@ void kmain(void) {
 
 	__asm__ volatile("sti" ::: "memory");
 
-	printf("Interrupts ready. Press a key.\n");
-
-	// `hlt` wakes up on the next interrupt; the keyboard handler prints the
-	// raw scancode we read from port 0x60.
-	for (;;) {
-		__asm__ volatile("hlt" ::: "memory");
+	while (1) {
+		puts("Stubid > ");
+		char command_buffer[64];
+		readln(command_buffer, sizeof(command_buffer) / sizeof(char));
+		puts(command_buffer);
+		putc('\n');
 	}
 }

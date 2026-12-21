@@ -9,10 +9,20 @@ void stdio_bind_stream(struct io_stream *stream) {
 
 void putc(char c) { fputc(stdio_stream, c); }
 
+char getc(void) { return fgetc(stdio_stream); }
+
 void fputc(struct io_stream *stream, char c) {
 	if (!stream || !stream->send) return;
 
 	stream->send(&c, sizeof(c), stream);
+}
+
+char fgetc(struct io_stream *stream) {
+	char c = 0;
+	if (!stream || !stream->get) return 0;
+
+	stream->get(&c, sizeof(c), stream);
+	return c;
 }
 
 void puts(const char *str) { fputs(stdio_stream, str); }
