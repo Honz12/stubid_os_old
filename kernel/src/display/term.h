@@ -2,9 +2,9 @@
 #include <stdbool.h>
 #include <stdnoreturn.h>
 #include <limine.h>
-#include "types.h"
+#include "../libs/types.h"
 #include "display.h"
-#include "memory.h"
+#include "../memory.h"
 
 enum term_color {
 	TERM_COLOR_DBLACK = 0,
@@ -26,7 +26,11 @@ enum term_color {
 	TERM_COLOR_COUNT
 };
 
-void init_term(struct io_stream *stream, struct limine_framebuffer *fb, struct rastor_mono_ascii_font *font);
+void init_term(
+	struct io_stream *stream, struct limine_framebuffer *fb,
+	struct rastor_mono_ascii_font *font,
+	uint32_t width, uint32_t height
+);
 void term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg);
 void term_clear(struct io_stream *stream);
 void term_move(struct io_stream *stream, UVec origin);

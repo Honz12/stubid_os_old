@@ -3,17 +3,18 @@
 #include <stdint.h>
 #include <stdnoreturn.h>
 #include <limine.h>
-#include "term.h"
-#include "stdio.h"
-#include "apic.h"
-#include "gdt.h"
-#include "idt.h"
-#include "interrupts.h"
-#include "pic.h"
+#include "display/term.h"
+#include "libs/stdio.h"
+#include "input/keyboard.h"
+#include "hardware/apic.h"
+#include "hardware/gdt.h"
+#include "hardware/idt.h"
+#include "hardware/interrupts.h"
+#include "hardware/pic.h"
 #ifdef SMALL_FONT
-#include "consolefont.h"
+#include "fonts/consolefont.h"
 #else
-#include "jb_regular_font_data.h"
+#include "fonts/jb_regular_font_data.h"
 #endif
 
 // Set the base revision to 6, this is recommended as this is the latest base
@@ -53,23 +54,37 @@ void readln(char *buffer, size_t size) {
 	buffer[0] = 0;
 	uint32_t p = 0;
 
+	puts("_\b");
+
 	while (1) {
-		char c = getc();
-		putc(c);
-		if (c == '\n') {
+		int c = getc();
+		if (c < 0) continue;
+
+		//printf("(%d)", c);
+
+		if (c == '\n' || c == '\r') {
+			puts(" \n");
 			buffer[p] = 0;
 			return;
 		}
-		else if (c == '\b') {
+
+		if (c == (uint8_t)KEY_BACKSPACE || c == '\b') {
 			if (p > 0) {
 				p--;
 				buffer[p] = 0;
+				puts("\b_ \b\b");
 			}
+			continue;
 		}
-		else if (c != 0) {
+
+		if (c >= 0x20 && c <= 0x7E) {
 			if (p < size - 1) {
-				buffer[p] = c;
+				putc((char)c);
+				puts("_\b");
+
+				buffer[p] = (char)c;
 				p++;
+				buffer[p] = 0;
 			}
 		}
 	}
@@ -120,7 +135,7 @@ void kmain(void) {
 #else
 	init_jb_font_font(&term_font);
 #endif
-	init_term(&term, screen, &term_font);
+	init_term(&term, screen, &term_font, 10, 10);
 	term_move(&term, (UVec){ 16, 16 });
 
 	stdio_bind_stream(&term);

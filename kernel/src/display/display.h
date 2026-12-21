@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdnoreturn.h>
 #include <limine.h>
-#include "types.h"
+#include "../libs/types.h"
 
 inline Color mul_colors(Color a, Color b);
 inline Color mix_colors(Color a, Color b, uint8_t r);

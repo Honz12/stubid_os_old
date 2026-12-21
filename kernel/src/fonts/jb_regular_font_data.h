@@ -2,7 +2,7 @@
 #define JB_FONT_FONT_H
 
 #include <stdint.h>
-#include "types.h"
+#include "../libs/types.h"
 
 // Generated from font: C:\Users\jp202\AppData\Local\Microsoft\Windows\Fonts\JetBrainsMono-Regular.ttf at size 16px
 // Extended ASCII (0x00..0xFF), brightness 0..255, row-major

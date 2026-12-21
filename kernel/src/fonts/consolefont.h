@@ -2,7 +2,7 @@
 #define CONSOLE_FONT_H
 
 #include <stdint.h>
-#include "types.h"
+#include "../libs/types.h"
 
 // Generated from font: PressStart2P-Regular.ttf at size 8px
 // Extended ASCII (0x00..0xFF), brightness 0..255, row-major
