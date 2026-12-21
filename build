@@ -1,0 +1,2 @@
+make all
+cp template.iso /media/sf_VM_Share/os.iso

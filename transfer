@@ -1,0 +1,4 @@
+rm -fr /media/sf_VM_Share/limine-c-template-x86-64
+mkdir /media/sf_VM_Share/limine-c-template-x86-64
+cp -r * /media/sf_VM_Share/limine-c-template-x86-64
+

@@ -1,0 +1,14 @@
+CompileFlags:
+  Add:
+    - -ffreestanding
+    - -nostdinc
+    - -I/home/janp/proj/limine-c-template-x86-64/kernel/limine-protocol/include
+    - -I/home/janp/proj/limine-c-template-x86-64/kernel/freestanding-c-hdrs/include
+    - -I/home/janp/proj/limine-c-template-x86-64/kernel/src
+
+---
+If:
+  PathMatch: .*\.h$
+CompileFlags:
+  Add:
+    - -xc

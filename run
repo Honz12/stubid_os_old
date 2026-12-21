@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ISO_PATH="./template.iso"
+RUN_DIR="./run_files"
+DISK_PATH="${RUN_DIR}/disk-128m.img"
+WEBSOCK_LOG="${RUN_DIR}/websockify.log"
+VNC_DISPLAY=":1"       # TCP 5901
+VNC_PORT="5901"
+BIND_HOST="0.0.0.0"
+SERVER_IP="192.168.0.164"
+WEB_PORT="6080"
+NOVNC_WEB="/usr/share/novnc"
+URL="http://${SERVER_IP}:${WEB_PORT}/vnc.html"
+
+QEMU_PID=""
+WEBSOCK_PID=""
+
+cleanup() {
+  echo ""
+  echo "Stopping VM and VNC bridge..."
+  [[ -n "${WEBSOCK_PID}" ]] && kill "${WEBSOCK_PID}" 2>/dev/null || true
+  [[ -n "${QEMU_PID}" ]] && kill "${QEMU_PID}" 2>/dev/null || true
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+# Ensure all generated artifacts live inside ./run_files/
+mkdir -p "${RUN_DIR}"
+
+# 1. Build the OS ISO
+make all
+
+if [[ ! -f "${ISO_PATH}" ]]; then
+  echo "Error: ${ISO_PATH} was not found after 'make all'." >&2
+  exit 1
+fi
+
+# 2. Ensure a 128 MB disk image exists in ./run_files/
+if [[ ! -f "${DISK_PATH}" ]]; then
+  qemu-img create -f raw "${DISK_PATH}" 128M
+fi
+
+# Optional KVM flag if /dev/kvm is accessible
+KVM_ARGS=()
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+  KVM_ARGS=(-enable-kvm)
+fi
+
+# 3. Launch QEMU with 1G RAM, 128MB disk, and ISO boot (VNC stays loopback-only)
+qemu-system-x86_64 \
+  "${KVM_ARGS[@]}" \
+  -m 1G \
+  -smp 2 \
+  -cdrom "${ISO_PATH}" \
+  -boot order=d \
+  -drive file="${DISK_PATH}",if=ide,format=raw,index=0 \
+  -device qemu-xhci \
+  -device usb-tablet \
+  -vnc "127.0.0.1${VNC_DISPLAY}" \
+  -monitor none &
+QEMU_PID=$!
+
+# 4. Start websockify listening on all interfaces on port 6080 -> local VNC 5901
+websockify --web "${NOVNC_WEB}" "${BIND_HOST}:${WEB_PORT}" "127.0.0.1:${VNC_PORT}" >"${WEBSOCK_LOG}" 2>&1 &
+WEBSOCK_PID=$!
+
+echo "Open ${URL} from your browser — artifacts in ${RUN_DIR} (press Ctrl+C to stop)."
+wait "${QEMU_PID}"
+
