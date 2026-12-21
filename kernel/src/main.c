@@ -5,6 +5,11 @@
 #include <limine.h>
 #include "term.h"
 #include "stdio.h"
+#include "apic.h"
+#include "gdt.h"
+#include "idt.h"
+#include "interrupts.h"
+#include "pic.h"
 #ifdef SMALL_FONT
 #include "consolefont.h"
 #else
@@ -46,6 +51,9 @@ static noreturn void hcf(void) {
 // The following will be our kernel's entry point. If renaming kmain() to
 // something else, make sure to change the linker script accordingly.
 void kmain(void) {
+	// Keep interrupts off until our own IDT and remapped PIC are installed.
+	__asm__ volatile("cli" ::: "memory");
+
 	// Ensure the bootloader actually understands our base revision (see spec).
 	if (LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) == false) {
 		hcf();
@@ -92,6 +100,30 @@ void kmain(void) {
 
 	printf("Welcome to StubidOS\n");
 
-	// We're done, just hang...
-	hcf();
+	// Minimal interrupt setup: install our own GDT/IDT, remap the PIC so
+	// IRQ 1 lands at vector 0x21 instead of colliding with exception 0x08,
+	// then unmask only the keyboard IRQ.
+	gdt_load_and_reload_segments();
+
+	for (uint16_t vector = 0; vector < 256; vector++) {
+		idt_set_gate((uint8_t)vector, (uint64_t)isr_default, 0x08, 0x8E);
+	}
+	idt_set_gate(0x21, (uint64_t)irq1_keyboard_stub, 0x08, 0x8E);
+	idt_load();
+
+	// Limine leaves the local APIC enabled with the IOAPIC masked, which
+	// swallows 8259 PIC interrupts. Disable it so IRQ 1 reaches the CPU.
+	apic_disable();
+
+	pic_remap();
+
+	__asm__ volatile("sti" ::: "memory");
+
+	printf("Interrupts ready. Press a key.\n");
+
+	// `hlt` wakes up on the next interrupt; the keyboard handler prints the
+	// raw scancode we read from port 0x60.
+	for (;;) {
+		__asm__ volatile("hlt" ::: "memory");
+	}
 }

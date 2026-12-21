@@ -6,13 +6,14 @@ struct __attribute__((packed)) gdt_ptr {
 };
 
 // Null (0x00), 64-bit code (0x08), data (0x10)
-static const uint64_t gdt[3] = {
+// Must be writable: the CPU sets the accessed bit when a selector is loaded.
+static uint64_t gdt[3] = {
 	0x0000000000000000ULL,
 	0x00209A0000000000ULL, // L=1, P=1, DPL=0, S=1, Exec/Read
 	0x0000920000000000ULL, // P=1, DPL=0, S=1, Read/Write
 };
 
-static inline void gdt_load_and_reload_segments(void) {
+void gdt_load_and_reload_segments(void) {
 	struct gdt_ptr ptr = {
 		.limit = (uint16_t)(sizeof(gdt) - 1),
 		.base  = (uint64_t)&gdt[0],
