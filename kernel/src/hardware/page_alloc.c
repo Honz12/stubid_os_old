@@ -1,4 +1,5 @@
 #include "page_alloc.h"
+#include "../limine_req.h"
 
 #define PAGE_SIZE 4096ULL
 
@@ -9,18 +10,6 @@ static uint64_t pmm_search_hint = 0;
 static inline void bitmap_set(uint64_t bit)   { pmm_bitmap[bit >> 3] |=  (uint8_t)(1u << (bit & 7)); }
 static inline void bitmap_clear(uint64_t bit) { pmm_bitmap[bit >> 3] &= (uint8_t)~(1u << (bit & 7)); }
 static inline bool bitmap_test(uint64_t bit)  { return (pmm_bitmap[bit >> 3] & (uint8_t)(1u << (bit & 7))) != 0; }
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_memmap_request memmap_req = {
-	.id = LIMINE_MEMMAP_REQUEST_ID,
-	.revision = 0
-};
-
-__attribute__((used, section(".limine_requests")))
-static volatile struct limine_hhdm_request hhdm_req = {
-	.id = LIMINE_HHDM_REQUEST_ID,
-	.revision = 0
-};
 
 static uint64_t hhdm_offset = 0;
 
