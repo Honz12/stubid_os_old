@@ -14,7 +14,7 @@ static volatile uint32_t key_tail;
 static volatile bool shift_down;
 static volatile bool extended;
 
-static const char unshifted[128] = {
+static const int unshifted[128] = {
 	[0x02] = '1', [0x03] = '2', [0x04] = '3', [0x05] = '4', [0x06] = '5',
 	[0x07] = '6', [0x08] = '7', [0x09] = '8', [0x0A] = '9', [0x0B] = '0',
 	[0x0C] = '-', [0x0D] = '=', [0x0E] = KEY_BACKSPACE, [0x0F] = '\t',
@@ -33,7 +33,7 @@ static const char unshifted[128] = {
 	[0x52] = KEY_KP_0, [0x53] = KEY_KP_DOT, [0x37] = KEY_KP_STAR
 };
 
-static const char shifted[128] = {
+static const int shifted[128] = {
 	[0x02] = '!', [0x03] = '@', [0x04] = '#', [0x05] = '$', [0x06] = '%',
 	[0x07] = '^', [0x08] = '&', [0x09] = '*', [0x0A] = '(', [0x0B] = ')',
 	[0x0C] = '_', [0x0D] = '+', [0x0E] = KEY_BACKSPACE, [0x0F] = '\t',
@@ -153,8 +153,8 @@ void ps2_keyboard_irq_handler(void) {
 		if (!released) {
 			int key = map_extended(code);
 			if (key == 0) {
-				char ch = shift_down ? shifted[code] : unshifted[code];
-				if (ch) key = (unsigned char)ch;
+				int ch = shift_down ? shifted[code] : unshifted[code];
+				if (ch) key = ch;
 			}
 			if (key) key_push(key);
 		}
@@ -162,9 +162,9 @@ void ps2_keyboard_irq_handler(void) {
 		shift_down = !released;
 		key_push(code == 0x2A ? KEY_LEFT_SHIFT : KEY_RIGHT_SHIFT);
 	} else {
-		char ch = shift_down ? shifted[code] : unshifted[code];
+		int ch = shift_down ? shifted[code] : unshifted[code];
 		if (ch) {
-			if (!released) key_push((unsigned char)ch);
+			if (!released) key_push(ch);
 		} else {
 			int key = map_non_char(code);
 			if (key && !released) key_push(key);

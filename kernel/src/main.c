@@ -11,6 +11,8 @@
 #include "hardware/idt.h"
 #include "hardware/interrupts.h"
 #include "hardware/pic.h"
+#include "hardware/serial.h"
+#include "hardware/page_alloc.h"
 #ifdef SMALL_FONT
 #include "fonts/consolefont.h"
 #else
@@ -49,6 +51,8 @@ static noreturn void hcf(void) {
 	}
 }
 
+struct io_stream serial;
+
 void readln(char *buffer, size_t size) {
 	if (!buffer || size == 0) return;
 	buffer[0] = 0;
@@ -58,9 +62,6 @@ void readln(char *buffer, size_t size) {
 
 	while (1) {
 		int c = getc();
-		if (c < 0) continue;
-
-		//printf("(%d)", c);
 
 		if (c == '\n' || c == '\r') {
 			puts(" \n");
@@ -68,7 +69,7 @@ void readln(char *buffer, size_t size) {
 			return;
 		}
 
-		if (c == (uint8_t)KEY_BACKSPACE || c == '\b') {
+		if (c == KEY_BACKSPACE || c == '\b') {
 			if (p > 0) {
 				p--;
 				buffer[p] = 0;
@@ -77,15 +78,15 @@ void readln(char *buffer, size_t size) {
 			continue;
 		}
 
-		if (c >= 0x20 && c <= 0x7E) {
-			if (p < size - 1) {
-				putc((char)c);
-				puts("_\b");
+		if (c < 0x20 || c > 0x7E) continue;
 
-				buffer[p] = (char)c;
-				p++;
-				buffer[p] = 0;
-			}
+		if (p < size - 1) {
+			putc((char)c);
+			puts("_\b");
+
+			buffer[p] = (char)c;
+			p++;
+			buffer[p] = 0;
 		}
 	}
 }
@@ -96,10 +97,15 @@ void kmain(void) {
 	// Keep interrupts off until our own IDT and remapped PIC are installed.
 	__asm__ volatile("cli" ::: "memory");
 
+	serial_init();
+	serial_get_stream(&serial);
+	fputs(&serial, "kmain entered\n");
+
 	// Ensure the bootloader actually understands our base revision (see spec).
 	if (LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) == false) {
 		hcf();
 	}
+	fputs(&serial, "base revision ok\n");
 
 	// Ensure we got a framebuffer.
 	if (
@@ -125,6 +131,11 @@ void kmain(void) {
 		screen = framebuffer;
 		break;
 	}
+	fputs(&serial, "framebuffer ok\n");
+
+	fputs(&serial, "calling pmm_init\n");
+	pmm_init();
+	fputs(&serial, "pmm_init done\n");
 
 	struct io_stream term;
 	term.id = 0xdeadbeef;
@@ -135,7 +146,13 @@ void kmain(void) {
 #else
 	init_jb_font_font(&term_font);
 #endif
-	init_term(&term, screen, &term_font, 10, 10);
+	fputs(&serial, "calling init_term\n");
+
+	uint32_t term_width = screen->width / term_font.char_width;
+	uint32_t term_height = screen->height / term_font.char_height;
+
+	init_term(&term, screen, &term_font, term_width, term_height);
+	serial_puts("init_term done\n");
 	term_move(&term, (UVec){ 16, 16 });
 
 	stdio_bind_stream(&term);
@@ -145,20 +162,29 @@ void kmain(void) {
 	// Minimal interrupt setup: install our own GDT/IDT, remap the PIC so
 	// IRQ 1 lands at vector 0x21 instead of colliding with exception 0x08,
 	// then unmask only the keyboard IRQ.
+	fputs(&serial, "loading GDT\n");
 	gdt_load_and_reload_segments();
+	fputs(&serial, "GDT loaded\n");
 
 	for (uint16_t vector = 0; vector < 256; vector++) {
 		idt_set_gate((uint8_t)vector, (uint64_t)isr_default, 0x08, 0x8E);
 	}
 	idt_set_gate(0x21, (uint64_t)irq1_keyboard_stub, 0x08, 0x8E);
+	fputs(&serial, "loading IDT\n");
 	idt_load();
+	fputs(&serial, "IDT loaded\n");
 
 	// Limine leaves the local APIC enabled with the IOAPIC masked, which
 	// swallows 8259 PIC interrupts. Disable it so IRQ 1 reaches the CPU.
+	fputs(&serial, "disabling APIC\n");
 	apic_disable();
+	fputs(&serial, "APIC disabled\n");
 
+	fputs(&serial, "remapping PIC\n");
 	pic_remap();
+	fputs(&serial, "PIC remapped\n");
 
+	fputs(&serial, "enabling interrupts\n");
 	__asm__ volatile("sti" ::: "memory");
 
 	while (1) {
@@ -167,5 +193,6 @@ void kmain(void) {
 		readln(command_buffer, sizeof(command_buffer) / sizeof(char));
 		puts(command_buffer);
 		putc('\n');
+		fprintf(&serial, "OS-SHELL : got command '%s'\n", command_buffer);
 	}
 }

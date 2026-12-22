@@ -72,3 +72,32 @@ make all-hdd) and then run it using `qemu` (if installed).
 
 The `run-uefi` and `run-hdd-uefi` targets are equivalent to their non `-uefi`
 counterparts except that they boot `qemu` using a UEFI-compatible firmware.
+
+### Serial debugging
+
+The kernel logs boot checkpoints and decoded key codes to COM1 (`0x3F8`) at
+115200 baud. To capture them with QEMU:
+
+```
+qemu-system-x86_64 -M q35 -m 1G -cdrom template.iso -boot d -display none \
+    -no-reboot -serial file:/tmp/opencode/serial.log
+```
+
+In another terminal, follow the log with:
+
+```
+tail -f /tmp/opencode/serial.log
+```
+
+For formatted COM1 output from kernel code:
+
+```c
+#include "hardware/serial.h"
+#include "libs/stdio.h"
+
+struct io_stream com;
+serial_get_stream(&com);
+fprintf(&com, "value=%d ptr=%p\n", value, ptr);
+```
+
+The returned stream is write-only; `fgetc()` on it returns -1.

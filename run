@@ -58,7 +58,8 @@ qemu-system-x86_64 \
   -device qemu-xhci \
   -device usb-tablet \
   -vnc "127.0.0.1${VNC_DISPLAY}" \
-  -monitor none &
+  -monitor none \
+  -serial stdio &
 QEMU_PID=$!
 
 # 4. Start websockify listening on all interfaces on port 6080 -> local VNC 5901
