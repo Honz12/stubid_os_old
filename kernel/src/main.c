@@ -5,7 +5,6 @@
 #include <limine.h>
 #include "display/term.h"
 #include "libs/stdio.h"
-#include "input/keyboard.h"
 #include "hardware/apic.h"
 #include "hardware/gdt.h"
 #include "hardware/idt.h"
@@ -13,11 +12,15 @@
 #include "hardware/pic.h"
 #include "hardware/serial.h"
 #include "hardware/page_alloc.h"
+#include "hardware/block.h"
 #ifdef SMALL_FONT
 #include "fonts/consolefont.h"
 #else
 #include "fonts/jb_regular_font_data.h"
 #endif
+#include "shell.h"
+
+#define MAIN_DISK_ID "disk"
 
 // Set the base revision to 6, this is recommended as this is the latest base
 // revision described by the Limine boot protocol specification. See
@@ -42,45 +45,7 @@ static noreturn void hcf(void) {
 	}
 }
 
-struct io_stream serial;
-
-void readln(char *buffer, size_t size) {
-	if (!buffer || size == 0) return;
-	buffer[0] = 0;
-	uint32_t p = 0;
-
-	puts("_\b");
-
-	while (1) {
-		int c = getc();
-
-		if (c == '\n' || c == '\r') {
-			puts(" \n");
-			buffer[p] = 0;
-			return;
-		}
-
-		if (c == KEY_BACKSPACE || c == '\b') {
-			if (p > 0) {
-				p--;
-				buffer[p] = 0;
-				puts("\b_ \b\b");
-			}
-			continue;
-		}
-
-		if (c < 0x20 || c > 0x7E) continue;
-
-		if (p < size - 1) {
-			putc((char)c);
-			puts("_\b");
-
-			buffer[p] = (char)c;
-			p++;
-			buffer[p] = 0;
-		}
-	}
-}
+FILE serial;
 
 // The following will be our kernel's entry point. If renaming kmain() to
 // something else, make sure to change the linker script accordingly.
@@ -128,7 +93,24 @@ void kmain(void) {
 	pmm_init();
 	fputs(&serial, "pmm_init done\n");
 
-	struct io_stream term;
+	// Minimal block-device smoke test: read ISO9660 Primary Volume Descriptor (LBA 16).
+	/*{
+		static uint8_t sector[2048];
+		fputs(&serial, "block: probing iso\n");
+		if (block_init_dev(&iso_dev) == 0) {
+			fprintf(&serial, "block: iso ready (backend=%u)\n", (uint32_t)iso_dev.type);
+			if (read_sector(&iso_dev, 16, sector) == 0) {
+				fprintf(&serial, "block: iso LBA16 type=%u sig=%c%c%c%c%c\n",
+					(uint32_t)sector[0], sector[1], sector[2], sector[3], sector[4], sector[5]);
+			} else {
+				fprintf(&serial, "block: iso read_sector failed\n");
+			}
+		} else {
+			fprintf(&serial, "block: iso init failed\n");
+		}
+	}*/
+
+	FILE term;
 	term.id = 0xdeadbeef;
 
 	struct rastor_mono_ascii_font term_font;
@@ -139,8 +121,8 @@ void kmain(void) {
 #endif
 	fputs(&serial, "calling init_term\n");
 
-	uint32_t term_width = screen->width / term_font.char_width;
-	uint32_t term_height = screen->height / term_font.char_height;
+	uint32_t term_width = (screen->width - 32) / term_font.char_width;
+	uint32_t term_height = (screen->height - 32) / term_font.char_height;
 
 	init_term(&term, screen, &term_font, term_width, term_height);
 	fputs(&serial, "init_term done\n");
@@ -178,12 +160,25 @@ void kmain(void) {
 	fputs(&serial, "enabling interrupts\n");
 	__asm__ volatile("sti" ::: "memory");
 
+	// Initializing disk
+	struct block_dev *main_disk = block_get_disk(MAIN_DISK_ID);
+
+	if (!main_disk) {
+		printf("Failed to find disk '" MAIN_DISK_ID "'. this should be the main disk");
+		hcf();
+	}
+
+	if (block_init_dev(main_disk)) {
+		printf("Failed to init main disk.");
+		hcf();
+	}
+
+	init_shell(64);
+
 	while (1) {
 		puts("Stubid > ");
 		char command_buffer[64];
 		readln(command_buffer, sizeof(command_buffer) / sizeof(char));
-		puts(command_buffer);
-		putc('\n');
-		fprintf(&serial, "OS-SHELL : got command '%s'\n", command_buffer);
+		run_command(command_buffer, &term, &term);
 	}
 }

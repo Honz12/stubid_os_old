@@ -30,6 +30,19 @@ void serial_putc(char c) {
 	outb(COM1_DATA, (uint8_t)c);
 }
 
+void serial_puts(const char *s) {
+	if (!s) return;
+	while (*s) serial_putc(*s++);
+}
+
+void serial_put_hex64(uint64_t value) {
+	static const char digits[] = "0123456789abcdef";
+	serial_puts("0x");
+	for (int shift = 60; shift >= 0; shift -= 4) {
+		serial_putc(digits[(value >> shift) & 0xFu]);
+	}
+}
+
 static void serial_stream_send(void *data, size_t size, struct io_stream *stream) {
 	(void)stream;
 	if (!data) return;

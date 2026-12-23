@@ -48,8 +48,16 @@ typedef struct {
 #define LCYAN    ((Color){   0, CLB, CLB })
 #define LWHITE   ((Color){ CLB, CLB, CLB })
 
+enum stream_type {
+	ST_NONE, ST_TERM, ST_MERGED, ST_FILE
+};
+
+/*
+ * The IO stream, in the standard library FILE*
+ */
 struct io_stream {
 	uint64_t id;
+	enum stream_type type;
 
 	void (*send)(void *data, size_t size, struct io_stream *stream);
 	void (*get)(void *dest, size_t size, struct io_stream *stream);
@@ -59,4 +67,17 @@ struct io_stream {
 	void *data;
 	size_t data_size;
 };
+
+typedef struct io_stream FILE;
+
+/*
+ * Creates a new stream that sends everything it gets to both stream A and stream B (forks).
+ * A merged stream does not support the `get` function.
+ * A flush/reset call gets called on both forks
+ */
+void merge_streams(
+	FILE *dest,
+	FILE *a,
+	FILE *b
+);
 

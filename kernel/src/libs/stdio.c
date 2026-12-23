@@ -1,5 +1,6 @@
 #include <stdarg.h>
 #include "stdio.h"
+#include "input/keyboard.h"
 
 struct io_stream *stdio_stream;
 
@@ -28,131 +29,235 @@ int fgetc(struct io_stream *stream) {
 void puts(const char *str) { fputs(stdio_stream, str); }
 
 void fputs(struct io_stream *stream, const char *str) {
+	if (!str) return;
 	while (*str) {
 		fputc(stream, *str);
 		str++;
 	}
 }
 
-static void fput_uint(struct io_stream *stream, unsigned int val, unsigned int base, int uppercase) {
+static size_t cstr_len(const char *s) {
+	size_t n = 0;
+	while (s[n]) n++;
+	return n;
+}
+
+static size_t format_uint(char *buf, size_t cap, uint64_t val, unsigned int base, int uppercase) {
 	const char *digits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
-	char buf[32]; // enough for 32-bit values in base 2..16
-	int idx = 0;
+	size_t idx = 0;
 
 	if (val == 0) {
-		fputc(stream, '0');
-		return;
+		if (cap > 0) buf[idx] = '0';
+		return 1;
 	}
 
-	while (val > 0 && idx < (int)sizeof(buf)) {
+	while (val > 0 && idx < cap) {
 		buf[idx++] = digits[val % base];
 		val /= base;
 	}
 
-	while (idx > 0) {
-		fputc(stream, buf[--idx]);
+	// Reverse digits in place.
+	for (size_t i = 0, j = idx - 1; i < j; i++, j--) {
+		char tmp = buf[i];
+		buf[i] = buf[j];
+		buf[j] = tmp;
 	}
+	return idx;
 }
 
-static void fput_int(struct io_stream *stream, int val) {
-	unsigned int mag;
-	if (val < 0) {
-		fputc(stream, '-');
-		// Safe conversion from negative int to unsigned magnitude
-		mag = (unsigned int)(-(val + 1)) + 1u;
+enum length_mod {
+	LEN_DEFAULT = 0,
+	LEN_CHAR,
+	LEN_SHORT,
+	LEN_LONG,
+	LEN_LLONG,
+	LEN_SIZE,
+	LEN_PTRDIFF
+};
+
+static void emit_padded(struct io_stream *stream, const char *prefix, size_t prefix_len,
+                        const char *body, size_t body_len, int width, char pad, int left) {
+	size_t total = prefix_len + body_len;
+	size_t pad_count = (width > 0 && (size_t)width > total) ? (size_t)width - total : 0;
+
+	if (left) {
+		for (size_t i = 0; i < prefix_len; i++) fputc(stream, prefix[i]);
+		for (size_t i = 0; i < body_len; i++) fputc(stream, body[i]);
+		for (size_t i = 0; i < pad_count; i++) fputc(stream, pad);
+	} else if (pad == ' ') {
+		// Default space padding goes before sign / base prefix.
+		for (size_t i = 0; i < pad_count; i++) fputc(stream, ' ');
+		for (size_t i = 0; i < prefix_len; i++) fputc(stream, prefix[i]);
+		for (size_t i = 0; i < body_len; i++) fputc(stream, body[i]);
 	} else {
-		mag = (unsigned int)val;
-	}
-	fput_uint(stream, mag, 10u, 0);
-}
-
-static void fput_ptr(struct io_stream *stream, const void *ptr) {
-	if (!ptr) {
-		fputs(stream, "(null)");
-		return;
-	}
-
-	uintptr_t val = (uintptr_t)ptr;
-	const char *hex = "0123456789abcdef";
-	char buf[sizeof(uintptr_t) * 2];
-	int idx = 0;
-
-	fputs(stream, "0x");
-
-	while (val > 0 && idx < (int)sizeof(buf)) {
-		buf[idx++] = hex[val & 0xFu];
-		val >>= 4;
-	}
-
-	if (idx == 0) {
-		fputc(stream, '0');
-		return;
-	}
-
-	while (idx > 0) {
-		fputc(stream, buf[--idx]);
+		// Explicit pad character ('0' or custom) goes after sign / base prefix.
+		for (size_t i = 0; i < prefix_len; i++) fputc(stream, prefix[i]);
+		for (size_t i = 0; i < pad_count; i++) fputc(stream, pad);
+		for (size_t i = 0; i < body_len; i++) fputc(stream, body[i]);
 	}
 }
 
 void vfprintf(struct io_stream *stream, const char *fmt, va_list args) {
+	if (!fmt) return;
+
 	while (*fmt) {
+		if (*fmt != '%') {
+			fputc(stream, *fmt++);
+			continue;
+		}
+		fmt++;
 		if (*fmt == '%') {
+			fputc(stream, '%');
 			fmt++;
-			switch (*fmt) {
-				case '%':
-					{
-						fputc(stream, '%');
-					} break;
-				case 'c':
-					{
-						char ch = (char)va_arg(args, int);
-						fputc(stream, ch);
-					} break;
-				case 's':
-					{
-						const char *s = va_arg(args, const char*);
-						fputs(stream, s ? s : "(null)");
-					} break;
-				case 'd':
-					{
-						int v = va_arg(args, int);
-						fput_int(stream, v);
-					} break;
-				case 'u':
-					{
-						unsigned int v = va_arg(args, unsigned int);
-						fput_uint(stream, v, 10u, 0);
-					} break;
-				case 'x':
-					{
-						unsigned int v = va_arg(args, unsigned int);
-						fput_uint(stream, v, 16u, 0);
-					} break;
-				case 'X':
-					{
-						unsigned int v = va_arg(args, unsigned int);
-						fput_uint(stream, v, 16u, 1);
-					} break;
-				case 'o':
-					{
-						unsigned int v = va_arg(args, unsigned int);
-						fput_uint(stream, v, 8u, 0);
-					} break;
-				case 'p':
-					{
-						const void *ptr = va_arg(args, const void*);
-						fput_ptr(stream, ptr);
-					} break;
-				default:
-					{
-						fputc(stream, '%');
-						fputc(stream, *fmt);
-					} break;
+			continue;
+		}
+
+		int left = 0, plus = 0, space = 0, alt = 0, custom_pad = 0;
+		char pad = ' ';
+
+		// Flags: '-' (left align), '+', ' ', '#', '0' (zero pad),
+		// and ':<char>' for a custom padding character (e.g. "%:_10x").
+		// Once a custom pad char is given, a following '0' is a width digit
+		// (e.g. "%:_08d" has width 8, pad '_') rather than the zero flag.
+		for (;;) {
+			if (*fmt == '-')      { left = 1; fmt++; }
+			else if (*fmt == '+') { plus = 1; fmt++; }
+			else if (*fmt == ' ') { space = 1; fmt++; }
+			else if (*fmt == '#') { alt = 1; fmt++; }
+			else if (*fmt == '0' && !custom_pad) { pad = '0'; fmt++; }
+			else if (*fmt == ':') {
+				fmt++;
+				if (*fmt) pad = *fmt++;
+				custom_pad = 1;
 			}
+			else break;
+		}
+
+		// Field width: decimal digits or '*' (int argument). Negative width
+		// (either "-N" or a negative '*' argument) left-aligns the output.
+		int width = 0;
+		if (*fmt == '*') {
+			width = va_arg(args, int);
 			fmt++;
-		} else {
-			fputc(stream, *fmt);
-			fmt++;
+		} else if (*fmt == '-' || (*fmt >= '0' && *fmt <= '9')) {
+			int neg = 0;
+			if (*fmt == '-') { neg = 1; fmt++; }
+			while (*fmt >= '0' && *fmt <= '9') {
+				width = width * 10 + (*fmt - '0');
+				fmt++;
+			}
+			if (neg) width = -width;
+		}
+		if (width < 0) {
+			left = 1;
+			width = (width == -2147483647 - 1) ? 2147483647 : -width;
+		}
+		if (width > 4096) width = 4096;
+
+		// Length modifier controlling the argument's integer size.
+		enum length_mod len = LEN_DEFAULT;
+		if (*fmt == 'h') {
+			if (fmt[1] == 'h') { len = LEN_CHAR;  fmt += 2; }
+			else              { len = LEN_SHORT; fmt += 1; }
+		} else if (*fmt == 'l') {
+			if (fmt[1] == 'l') { len = LEN_LLONG; fmt += 2; }
+			else              { len = LEN_LONG;  fmt += 1; }
+		} else if (*fmt == 'z') {
+			len = LEN_SIZE;    fmt++;
+		} else if (*fmt == 't') {
+			len = LEN_PTRDIFF; fmt++;
+		}
+
+		char spec = *fmt;
+		if (!spec) break;
+		fmt++;
+
+		switch (spec) {
+			case 'c': {
+				char ch = (char)va_arg(args, int);
+				emit_padded(stream, "", 0, &ch, 1, width, pad, left);
+			} break;
+
+			case 's': {
+				const char *s = va_arg(args, const char *);
+				if (!s) s = "(null)";
+				emit_padded(stream, "", 0, s, cstr_len(s), width, pad, left);
+			} break;
+
+			case 'd':
+			case 'i': {
+				int64_t v;
+				switch (len) {
+					case LEN_CHAR:  v = (signed char)va_arg(args, int); break;
+					case LEN_SHORT: v = (short)va_arg(args, int); break;
+					case LEN_LONG:
+					case LEN_LLONG:
+					case LEN_SIZE:
+					case LEN_PTRDIFF: v = va_arg(args, int64_t); break;
+					default: v = va_arg(args, int); break;
+				}
+				uint64_t mag = v < 0 ? (uint64_t)(-(v + 1)) + 1u : (uint64_t)v;
+				char body[72];
+				size_t body_len = format_uint(body, sizeof(body), mag, 10u, 0);
+				const char *prefix = v < 0 ? "-" : (plus ? "+" : (space ? " " : ""));
+				emit_padded(stream, prefix, cstr_len(prefix), body, body_len,
+				            width, pad, left);
+			} break;
+
+			case 'u':
+			case 'x':
+			case 'X':
+			case 'o':
+			case 'b': {
+				uint64_t v;
+				switch (len) {
+					case LEN_CHAR:  v = (unsigned char)va_arg(args, unsigned int); break;
+					case LEN_SHORT: v = (unsigned short)va_arg(args, unsigned int); break;
+					case LEN_LONG:
+					case LEN_LLONG:
+					case LEN_SIZE:
+					case LEN_PTRDIFF: v = va_arg(args, uint64_t); break;
+					default: v = va_arg(args, unsigned int); break;
+				}
+				unsigned int base = 10u;
+				int uppercase = 0;
+				const char *prefix = "";
+				switch (spec) {
+					case 'u': base = 10u; break;
+					case 'x': base = 16u; if (alt && v) prefix = "0x"; break;
+					case 'X': base = 16u; uppercase = 1; if (alt && v) prefix = "0X"; break;
+					case 'o': base = 8u;  if (alt && v) prefix = "0"; break;
+					case 'b': base = 2u;  if (alt && v) prefix = "0b"; break;
+				}
+				char body[72];
+				size_t body_len = format_uint(body, sizeof(body), v, base, uppercase);
+				emit_padded(stream, prefix, cstr_len(prefix), body, body_len,
+				            width, pad, left);
+			} break;
+
+			case 'p': {
+				const void *ptr = va_arg(args, const void *);
+				if (!ptr) {
+					emit_padded(stream, "", 0, "(null)", 6, width, pad, left);
+				} else {
+					char body[32];
+					size_t body_len = format_uint(body, sizeof(body),
+					                              (uint64_t)(uintptr_t)ptr, 16u, 0);
+					emit_padded(stream, "0x", 2, body, body_len, width, pad, left);
+				}
+			} break;
+
+			default: {
+				// Unknown conversion: emit the original '%' along with flags
+				// and specifier so malformed formats remain visible.
+				fputc(stream, '%');
+				if (left) fputc(stream, '-');
+				if (pad != ' ') {
+					if (pad == '0') fputc(stream, '0');
+					else { fputc(stream, ':'); fputc(stream, pad); }
+				}
+				fputc(stream, spec);
+			} break;
 		}
 	}
 }
@@ -169,5 +274,59 @@ void fprintf(struct io_stream *stream, const char *fmt, ...) {
 	va_start(args, fmt);
 	vfprintf(stream, fmt, args);
 	va_end(args);
+}
+
+void readln(char *buffer, size_t size) {
+	if (!buffer || size == 0) return;
+
+	buffer[0] = 0;
+	uint32_t p = 0;
+
+	puts("_\b");
+
+	while (1) {
+		int c = getc();
+
+		if (c == '\n' || c == '\r') {
+			puts(" \n");
+			buffer[p] = 0;
+			return;
+		}
+
+		if (c == KEY_BACKSPACE || c == '\b') {
+			if (p > 0) {
+				p--;
+				buffer[p] = 0;
+				puts("\b_ \b\b");
+			}
+			continue;
+		}
+
+		if (c < 0x20 || c > 0x7E) continue;
+
+		if (p < size - 1) {
+			putc((char)c);
+			puts("_\b");
+
+			buffer[p] = (char)c;
+			p++;
+			buffer[p] = 0;
+		}
+	}
+}
+
+int str_to_uint_dec(char *str, uint64_t *dest) {
+	*dest = 0;
+	while (*str) {
+		if ('0' <= *str && *str <= '9') {
+			*dest *= 10;
+			*dest += *str - '0';
+		}
+		else {
+			return 1;
+		}
+		str++;
+	}
+	return 0;
 }
 

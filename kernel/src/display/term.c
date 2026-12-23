@@ -62,7 +62,7 @@ static void term_scroll(struct term_data *term) {
 }
 
 static void term_send(void *data, size_t size, struct io_stream *stream) {
-	if (stream->data_size != sizeof(struct term_data)) return;
+	if (stream->type != ST_TERM) return;
 	struct term_data *term = (struct term_data*)stream->data;
 	
 	if (size == sizeof(char)) {
@@ -147,7 +147,8 @@ static void term_get(void *dest, size_t size, struct io_stream *stream) {
 }
 
 static void term_flush(struct io_stream *stream) {
-	if (stream->data_size != sizeof(struct term_data)) return;
+	if (stream->type != ST_TERM) return;
+
 	struct term_data *term = (struct term_data*)stream->data;
 
 	for (uint32_t i = 0; i < term->width * term->height; i++) {
@@ -170,6 +171,7 @@ void init_term(
 	uint32_t width, uint32_t height
 ) {
 	struct term_data *termd = kalloc(sizeof(struct term_data));
+
 	termd->width = width;
 	termd->height = height;
 
@@ -186,6 +188,8 @@ void init_term(
 	termd->caret = 0;
 	termd->print_color = 0x07;
 
+	stream->type = ST_TERM;
+
 	stream->data = termd;
 	stream->data_size = sizeof(*termd);
 
@@ -195,19 +199,23 @@ void init_term(
 }
 
 void term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg) {
+	if (stream->type != ST_TERM) return;
+
 	uint8_t message[2] = { 0x03, fg | (bg << 4) };
 	stream->send(&message, sizeof(message), stream);
 }
 
 void term_clear(struct io_stream *stream) {
+	if (stream->type != ST_TERM) return;
+
 	uint8_t message[2] = { 0x00, 0 };
 	stream->send(&message, sizeof(message), stream);
 }
 
 void term_move(struct io_stream *stream, UVec origin) {
-	if (stream->data_size != sizeof(struct term_data)) return;
-	struct term_data *term = (struct term_data*)stream->data;
+	if (stream->type != ST_TERM) return;
 
+	struct term_data *term = (struct term_data*)stream->data;
 	term->origin = origin;
 }
 

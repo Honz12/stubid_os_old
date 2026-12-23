@@ -17,6 +17,60 @@ inline void *phys_to_virt(uint64_t phys) {
 	return (void *)(phys + hhdm_offset);
 }
 
+uint64_t virt_to_phys(const void *virt) {
+	return (uint64_t)(uintptr_t)virt - hhdm_offset;
+}
+
+#define PTE_PRESENT (1ULL << 0)
+#define PTE_WRITE   (1ULL << 1)
+#define PTE_PCD     (1ULL << 3)
+#define PTE_PWT     (1ULL << 4)
+
+static uint64_t *alloc_zero_page(void) {
+	uint64_t phys = pmm_alloc_page();
+	if (!phys) return NULL;
+	uint64_t *page = (uint64_t *)phys_to_virt(phys);
+	for (uint64_t i = 0; i < PAGE_SIZE / sizeof(uint64_t); i++) page[i] = 0;
+	return page;
+}
+
+void *map_mmio(uint64_t phys, uint64_t size) {
+	if (!size) return NULL;
+
+	uint64_t cr3;
+	__asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+	uint64_t *pml4 = (uint64_t *)phys_to_virt(cr3 & ~(PAGE_SIZE - 1));
+
+	int slot = -1;
+	for (int i = 257; i < 512; i++) {
+		if (!(pml4[i] & PTE_PRESENT)) { slot = i; break; }
+	}
+	if (slot < 0) return NULL;
+
+	uint64_t base_vaddr = 0xFFFF000000000000ULL | ((uint64_t)slot << 39);
+	uint64_t first_off = phys & (PAGE_SIZE - 1);
+	uint64_t pages = (first_off + size + PAGE_SIZE - 1) / PAGE_SIZE;
+	if (pages > 512 * 512) return NULL; // more than one PDPT slot
+
+	uint64_t *pdpt = alloc_zero_page();
+	uint64_t *pd = alloc_zero_page();
+	uint64_t *pt = alloc_zero_page();
+	if (!pdpt || !pd || !pt) return NULL;
+
+	pml4[slot] = virt_to_phys(pdpt) | PTE_PRESENT | PTE_WRITE;
+	pdpt[0] = virt_to_phys(pd) | PTE_PRESENT | PTE_WRITE;
+	pd[0] = virt_to_phys(pt) | PTE_PRESENT | PTE_WRITE;
+
+	uint64_t page_phys = phys & ~(PAGE_SIZE - 1);
+	uint64_t flags = PTE_PRESENT | PTE_WRITE | PTE_PCD | PTE_PWT; // uncacheable
+	for (uint64_t i = 0; i < pages; i++) {
+		pt[i] = (page_phys + i * PAGE_SIZE) | flags;
+	}
+
+	__asm__ volatile("mov %0, %%cr3" :: "r"(cr3) : "memory");
+	return (void *)(base_vaddr + first_off);
+}
+
 void pmm_init(void) {
 	if (!memmap_req.response || !hhdm_req.response) {
 		for (;;) { __asm__ volatile("hlt"); }

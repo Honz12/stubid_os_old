@@ -101,3 +101,31 @@ fprintf(&com, "value=%d ptr=%p\n", value, ptr);
 ```
 
 The returned stream is write-only; `fgetc()` on it returns -1.
+
+### Block devices (sector reading)
+
+`kernel/src/hardware/block.h` exposes `struct block_dev`, two preconfigured
+devices (`iso_dev`, `disk_dev`), `block_init_dev()`, and `read_sector()`:
+
+```c
+#include "hardware/block.h"
+
+block_init_dev(&iso_dev);
+uint8_t sector[iso_dev.sector_size];
+if (read_sector(&iso_dev, 16, sector) == 0) {
+    // ...
+}
+```
+
+`read_sector(dev, lba, dest)` returns `0` on success and `1` on failure,
+retrying automatically up to 3 attempts. `dest` must hold at least
+`dev->sector_size` bytes (2048 for the ISO, 512 for the disk). Call
+`block_init_dev()` first; it probes the device and resolves its backend.
+
+`iso_dev` defaults to `BLOCK_DEV_ISO`, which auto-detects a legacy IDE/ATAPI
+CDROM (`./run` uses QEMU's default i440FX machine) or an AHCI ATAPI CDROM
+(`qemu -M q35`). To target a specific controller/channel, set `dev->type` to
+`BLOCK_DEV_ATAPI` or `BLOCK_DEV_AHCI_ATAPI` and edit the `io_base`/`ctrl_base`/
+`drive` or `pci_bus`/`pci_slot`/`pci_func`/`ahci_port` fields before
+`block_init_dev()`. `disk_dev` defaults to `BLOCK_DEV_ATA` on the primary IDE
+channel (master, 512-byte sectors).
