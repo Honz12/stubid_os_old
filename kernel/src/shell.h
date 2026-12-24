@@ -5,7 +5,7 @@
 #include "libs/types.h"
 #include "libs/stdio.h"
 
-#define MAX_ARG_COUNT 8
+#define MAX_ARG_COUNT 16
 #define MAX_ARG_LEN 32
 
 struct parsed_command {
