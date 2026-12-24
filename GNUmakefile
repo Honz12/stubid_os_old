@@ -132,7 +132,9 @@ kernel/.deps-obtained:
 kernel: kernel/.deps-obtained
 	$(MAKE) -C kernel
 
-$(IMAGE_NAME).iso: limine-binary/limine kernel
+PREINSTALLED_FILES := $(shell find preinstalled -type f 2>/dev/null | sed 's/ /\\ /g')
+
+$(IMAGE_NAME).iso: limine-binary/limine kernel $(PREINSTALLED_FILES)
 	rm -rf iso_root
 	mkdir -p iso_root/boot
 	cp kernel/bin/kernel iso_root/boot/
@@ -141,6 +143,8 @@ $(IMAGE_NAME).iso: limine-binary/limine kernel
 	mkdir -p iso_root/EFI/BOOT
 	cp limine-binary/BOOTX64.EFI iso_root/EFI/BOOT/
 	cp limine-binary/BOOTIA32.EFI iso_root/EFI/BOOT/
+	mkdir -p preinstalled iso_root/preinstalled
+	cp -a preinstalled/. iso_root/preinstalled/
 	xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
 		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \

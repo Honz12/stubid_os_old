@@ -2,7 +2,7 @@
 #include "libs/stdio.h"
 #include "display/term.h"
 
-size_t strlen(char *str) {
+size_t strlen(const char *str) {
 	size_t s = 0;
 	while (*str) {
 		str++;
@@ -20,16 +20,24 @@ int strcmp(const char *s1, const char *s2) {
 }
 
 void dump_mem(const void *mem, size_t size, uint8_t bytes_per_line, FILE *out) {
-	uint32_t lines = size / bytes_per_line + 1;
-	for (int ln = 0; ln < lines; ln++) {
-		fprintf(out, "%08x : ", ln * bytes_per_line);
-		for (int c = 0; c < bytes_per_line; c++) {
-			uint8_t b = ((uint8_t*)mem)[ln * lines + c];
-			fprintf(out, "%02x ", b);
+	if (!mem || !out || bytes_per_line == 0) return;
+
+	const uint8_t *data = (const uint8_t *)mem;
+	size_t lines = (size + bytes_per_line - 1) / bytes_per_line;
+	for (size_t ln = 0; ln < lines; ln++) {
+		size_t row = ln * bytes_per_line;
+		fprintf(out, "%08x : ", (uint32_t)row);
+		for (uint8_t c = 0; c < bytes_per_line; c++) {
+			if (row + c < size) {
+				fprintf(out, "%02x ", data[row + c]);
+			} else {
+				fputs(out, "   ");
+			}
 		}
-		for (int c = 0; c < bytes_per_line; c++) {
-			uint8_t b = ((uint8_t*)mem)[ln * lines + c];
-			if (' ' <= b && b < 128) {
+		for (uint8_t c = 0; c < bytes_per_line; c++) {
+			if (row + c >= size) break;
+			uint8_t b = data[row + c];
+			if (b >= 0x20 && b < 0x7F) {
 				fputc(out, b);
 			}
 			else {

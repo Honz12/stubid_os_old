@@ -251,6 +251,12 @@ void kmain(void) {
 		hcf();
 	}
 
+	// Probe the CD-ROM so `install` (and `dsel iso`) can read from the ISO.
+	struct block_dev *boot_iso = block_get_disk("iso");
+	if (boot_iso) {
+		block_init_dev(boot_iso);
+	}
+
 	init_shell(64);
 
 	char last_command_buffer[COMMAND_BUFFER_SIZE];

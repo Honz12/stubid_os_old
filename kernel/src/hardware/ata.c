@@ -84,10 +84,13 @@ int ata_identify(struct block_dev *dev) {
 
 	uint16_t id[256];
 	insw(dev->io_base + ATA_REG_DATA, id, 256);
-	(void)id;
+
+	uint32_t capacity = ((uint32_t)id[61] << 16) | id[60];
+	if (capacity >= (1u << 28)) capacity = (1u << 28) - 1;
 
 	dev->present = 1;
 	dev->sector_size = 512;
+	dev->total_sectors = capacity;
 	return 0;
 }
 

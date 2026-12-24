@@ -30,6 +30,7 @@ struct block_dev {
 	void *mmio;             // mapped AHCI HBA BAR5, filled by block_init_dev()
 
 	uint32_t sector_size;   // bytes per logical sector/block
+	uint32_t total_sectors; // LBA28 capacity in sectors (0 if unknown)
 	int present;            // 1 if device identified/ready
 };
 

@@ -63,6 +63,8 @@ struct io_stream {
 	void (*get)(void *dest, size_t size, struct io_stream *stream);
 	void (*flush)(struct io_stream *stream);
 	void (*reset)(struct io_stream *stream);
+	void (*seek)(uint64_t value, struct io_stream *stream);
+	uint64_t (*tell)(struct io_stream *stream);
 
 	void *data;
 	size_t data_size;

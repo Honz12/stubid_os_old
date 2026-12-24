@@ -138,8 +138,10 @@ int write_sector(struct block_dev *dev, uint64_t lba, const void *source) {
 }
 
 struct block_dev *block_get_disk(const char *id) {
+	if (!id) return NULL;
 	for (int i = 0; i < MAX_DISK_DEVICES; i++) {
-		if (strcmp(disk_devices[i]->name, id) == 0) {
+		if (disk_devices[i] && disk_devices[i]->name &&
+		    strcmp(disk_devices[i]->name, id) == 0) {
 			return disk_devices[i];
 		}
 	}

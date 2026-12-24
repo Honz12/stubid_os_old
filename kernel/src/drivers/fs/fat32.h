@@ -1,5 +1,26 @@
+#pragma once
+
 #include <stdint.h>
+#include <stddef.h>
+#include "../../libs/types.h"
 #include "../../hardware/block.h"
 
+// Format a 512-byte-sector block device as FAT32.
+// Returns 0 on success, negative on failure (propagating write_sector errors).
 int fat32_format_disk(struct block_dev *dev, uint32_t total_sectors, const char *label);
 
+// Mount a FAT32 volume for fat32_fopen(). Defaults to block_get_disk("disk")
+// if no volume has been mounted explicitly.
+int fat32_mount(struct block_dev *dev);
+
+// Open a file on the mounted FAT32 volume for reading. Returns NULL on error.
+// Close with fat32_fclose(). Compatible with fgetc() / readln()-style reads.
+FILE *fat32_fopen(const char *path);
+void fat32_fclose(FILE *stream);
+
+// Create a directory on the mounted volume (idempotent). Returns 0 on success.
+int fat32_mkdir(const char *path);
+
+// List entries of a directory ("/" for root). Prints to out, or to the
+// bound stdio stream when out is NULL. Returns 0 on success, 1 on failure.
+int list_dir(const char *path, FILE *out);

@@ -61,42 +61,51 @@ static void term_scroll(struct term_data *term) {
 	term->caret -= term->width;
 }
 
+static void term_put_char(char c, struct term_data *term, struct io_stream *stream) {
+	if (c == '\n') {
+		term->caret = (term->caret / term->width + 1) * term->width;
+	} else if (c == '\t') {
+		term->caret = (term->caret / TERM_TAB_SIZE + 1) * TERM_TAB_SIZE;
+	} else if (c == '\b') {
+		if (term->caret > 0) term->caret--;
+	} else {
+		term->cbuffer[term->caret].c = c;
+		term->cbuffer[term->caret].color = term->print_color;
+
+		uint32_t gx = term->caret % term->width;
+		uint32_t gy = term->caret / term->width;
+
+		fb_draw_char(
+			term->fb, term->font,
+			gx * term->font->char_width + term->origin.x,
+			gy * term->font->char_height + term->origin.y,
+			c, term_colors[term->cbuffer[term->caret].color & 0x0F],
+			term_colors[term->cbuffer[term->caret].color >> 4]
+		);
+
+		term->caret++;
+	}
+	if (term->caret >= term->width * term->height) {
+		term_scroll(term);
+		stream->flush(stream);
+	}
+}
+
 static void term_send(void *data, size_t size, struct io_stream *stream) {
-	if (stream->type != ST_TERM) return;
+	if (stream->type != ST_TERM || !data) return;
 	struct term_data *term = (struct term_data*)stream->data;
-	
-	if (size == sizeof(char)) {
-		char c = *((char*)data);
-		if (c == '\n') {
-			term->caret = (term->caret / term->width + 1) * term->width;
-		} else if (c == '\t') {
-			term->caret = (term->caret / TERM_TAB_SIZE + 1) * TERM_TAB_SIZE;
-		} else if (c == '\b') {
-			if (term->caret > 0) term->caret--;
-		} else {
-			term->cbuffer[term->caret].c = c;
-			term->cbuffer[term->caret].color = term->print_color;
 
-			uint32_t gx = term->caret % term->width;
-			uint32_t gy = term->caret / term->width;
-
-			fb_draw_char(
-				term->fb, term->font,
-				gx * term->font->char_width + term->origin.x,
-				gy * term->font->char_height + term->origin.y,
-				c, term_colors[term->cbuffer[term->caret].color & 0x0F],
-				term_colors[term->cbuffer[term->caret].color >> 4]
-			);
-
-			term->caret++;
+	// Two-byte writes are special control commands (clear, move caret, color).
+	// Everything else is a character or a buffer of characters.
+	if (size != sizeof(uint8_t) * 2) {
+		const char *chars = (const char *)data;
+		for (size_t i = 0; i < size; i++) {
+			term_put_char(chars[i], term, stream);
 		}
-		if (term->caret >= term->width * term->height) {
-			term_scroll(term);
-			stream->flush(stream);
-		}
+		return;
 	}
 
-	if (size == sizeof(uint8_t) * 2) {
+	{
 		// special code
 		uint8_t code = ((uint8_t*)data)[0];
 		uint8_t value = ((uint8_t*)data)[1];
@@ -165,6 +174,10 @@ static void term_flush(struct io_stream *stream) {
 	}
 }
 
+void term_seek(uint64_t c, FILE *stream) {
+	term_set_caret(stream, c);
+}
+
 void init_term(
 	struct io_stream *stream, struct limine_framebuffer *fb,
 	struct rastor_mono_ascii_font *font,
@@ -196,6 +209,8 @@ void init_term(
 	stream->send = &term_send;
 	stream->flush = &term_flush;
 	stream->get = &term_get;
+	stream->reset = &term_clear;
+	stream->seek = &term_seek;
 }
 
 static void _term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg) {
@@ -235,11 +250,22 @@ void term_move(struct io_stream *stream, UVec origin) {
 	term->origin = origin;
 }
 
-void term_goto(FILE *stream, uint8_t x, uint8_t y) {
+void term_set_caret(FILE *stream, uint64_t c) {
 	if (stream->type != ST_TERM) return;
 
 	struct term_data *data = stream->data;
 
-	data->caret = x + y * data->width;
+	if (c > data->width * data->height) {
+		return;
+	}
+	data->caret = c;
+}
+
+void term_goto(FILE *stream, uint32_t x, uint32_t y) {
+	if (stream->type != ST_TERM) return;
+
+	struct term_data *data = stream->data;
+
+	term_set_caret(stream, x + y * data->width);
 }
 

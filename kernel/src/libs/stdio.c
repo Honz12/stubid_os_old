@@ -315,6 +315,70 @@ void readln(char *buffer, size_t size) {
 	}
 }
 
+size_t fread(void *dest, size_t size, size_t count, FILE *stream) {
+	if (!dest || !stream || !stream->get || size == 0 || count == 0) return 0;
+	if (size > (size_t)-1 / count) return 0;
+
+	uint8_t *out = (uint8_t *)dest;
+	for (size_t i = 0; i < count; i++) {
+		uint64_t before = stream->tell ? stream->tell(stream) : 0;
+		stream->get(out + i * size, size, stream);
+		uint64_t after = stream->tell ? stream->tell(stream) : before + size;
+		if (after < before || after - before < size) return i;
+	}
+	return count;
+}
+
+size_t fwrite(const void *src, size_t size, size_t count, FILE *stream) {
+	if (!src || !stream || !stream->send || size == 0 || count == 0) return 0;
+	if (size > (size_t)-1 / count) return 0;
+
+	const uint8_t *in = (const uint8_t *)src;
+	for (size_t i = 0; i < count; i++) {
+		uint64_t before = stream->tell ? stream->tell(stream) : 0;
+		stream->send((void *)(in + i * size), size, stream);
+		uint64_t after = stream->tell ? stream->tell(stream) : before + size;
+		if (after < before || after - before < size) return i;
+	}
+	return count;
+}
+
+int fseek(FILE *stream, int64_t offset, int whence) {
+	if (!stream || !stream->seek) return -1;
+
+	int64_t base = 0;
+	switch (whence) {
+		case SEEK_SET:
+			base = 0;
+			break;
+		case SEEK_CUR:
+			if (!stream->tell) return -1;
+			base = (int64_t)stream->tell(stream);
+			break;
+		case SEEK_END:
+			base = (int64_t)stream->data_size;
+			break;
+		default:
+			return -1;
+	}
+
+	int64_t target = base + offset;
+	if (target < 0) return -1;
+	stream->seek((uint64_t)target, stream);
+	return 0;
+}
+
+int64_t ftell(FILE *stream) {
+	if (!stream || !stream->tell) return -1;
+	return (int64_t)stream->tell(stream);
+}
+
+void fclose(FILE *stream) {
+	if (!stream) return;
+	if (stream->flush) stream->flush(stream);
+	if (stream->type == ST_FILE && stream->reset) stream->reset(stream);
+}
+
 int str_to_uint_dec(char *str, uint64_t *dest) {
 	*dest = 0;
 	while (*str) {
