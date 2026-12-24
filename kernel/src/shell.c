@@ -179,7 +179,6 @@ COMMAND_FN_DEF(dread) {
 
 		size_t buffer_size = selected_disk->sector_size;
 		void *buffer = kalloc(buffer_size);
-		dump_mem(buffer, buffer_size, 16, stdout);
 
 		if (!buffer) {
 			fprintf(stderr, "Failed to allocate %d bytes of buffer for sector read.\n", buffer_size);
@@ -189,6 +188,7 @@ COMMAND_FN_DEF(dread) {
 		//fprintf(stdout, "Buffer - pointer: %p, size: %d bytes\n", buffer, buffer_size);
 
 		read_sector(selected_disk, lba, buffer);
+		dump_mem(buffer, buffer_size, 16, stdout);
 
 		kfree(buffer);
 

@@ -81,3 +81,6 @@ void merge_streams(
 	FILE *b
 );
 
+FILE *get_fork_a(FILE *stream);
+FILE *get_fork_b(FILE *stream);
+

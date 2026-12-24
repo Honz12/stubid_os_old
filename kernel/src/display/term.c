@@ -198,18 +198,34 @@ void init_term(
 	stream->get = &term_get;
 }
 
-void term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg) {
+static void _term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg) {
 	if (stream->type != ST_TERM) return;
 
 	uint8_t message[2] = { 0x03, fg | (bg << 4) };
 	stream->send(&message, sizeof(message), stream);
 }
 
-void term_clear(struct io_stream *stream) {
+void term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg) {
+	if (stream->type == ST_MERGED) {
+		term_set_color(get_fork_a(stream), fg, bg);
+		term_set_color(get_fork_b(stream), fg, bg);
+	}
+	else _term_set_color(stream, fg, bg);
+}
+
+static void _term_clear(struct io_stream *stream) {
 	if (stream->type != ST_TERM) return;
 
 	uint8_t message[2] = { 0x00, 0 };
 	stream->send(&message, sizeof(message), stream);
+}
+
+void term_clear(struct io_stream *stream) {
+	if (stream->type == ST_MERGED) {
+		term_clear(get_fork_a(stream));
+		term_clear(get_fork_b(stream));
+	}
+	else _term_clear(stream);
 }
 
 void term_move(struct io_stream *stream, UVec origin) {

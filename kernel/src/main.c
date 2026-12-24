@@ -256,6 +256,7 @@ void kmain(void) {
 	char last_command_buffer[COMMAND_BUFFER_SIZE];
 
 	run_command("dsel " MAIN_DISK_ID, &serial, &serial);
+	//run_command("dformat", &serial, &serial);
 
 	//Display logo screen
 	

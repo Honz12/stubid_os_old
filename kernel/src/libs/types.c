@@ -53,3 +53,19 @@ void merge_streams(
 	dest->reset = &ms_reset;
 }
 
+FILE *get_fork_a(FILE *stream) {
+	if (stream->type != ST_MERGED) return NULL;
+
+	struct merged_stream_data *forks = stream->data;
+
+	return forks->a;
+}
+
+FILE *get_fork_b(FILE *stream) {
+	if (stream->type != ST_MERGED) return NULL;
+
+	struct merged_stream_data *forks = stream->data;
+
+	return forks->b;
+}
+

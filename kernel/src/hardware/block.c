@@ -118,7 +118,7 @@ int write_sector(struct block_dev *dev, uint64_t lba, const void *source) {
 
 	switch (dev->type) {
 		case BLOCK_DEV_ATA:
-			fprintf(&serial, "Writing sector 0x%016lx with %p\n", lba, source);
+			//fprintf(&serial, "Writing sector 0x%016lx with %p\n", lba, source);
 			return ata_write_sector(dev, lba, source);
 
 		case BLOCK_DEV_AHCI_ATA:

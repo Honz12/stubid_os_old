@@ -29,8 +29,8 @@ void dump_mem(const void *mem, size_t size, uint8_t bytes_per_line, FILE *out) {
 		}
 		for (int c = 0; c < bytes_per_line; c++) {
 			uint8_t b = ((uint8_t*)mem)[ln * lines + c];
-			if (' ' <= c && c < 128) {
-				fputc(out, c);
+			if (' ' <= b && b < 128) {
+				fputc(out, b);
 			}
 			else {
 				term_set_color(out, TERM_COLOR_LBLACK, TERM_COLOR_DBLACK);
