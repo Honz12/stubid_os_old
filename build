@@ -1,2 +1,2 @@
 make all
-cp template.iso /media/sf_VM_Share/os.iso
+cp template.iso /media/sf_VM_Share/stubid_os.iso
