@@ -75,7 +75,6 @@ void fb_draw_char(
 	}
 }
 
-/*
 UVec fb_draw_string(
 	struct limine_framebuffer *fb,
 	struct rastor_mono_ascii_font *font,
@@ -89,5 +88,17 @@ UVec fb_draw_string(
 	}
 	return pos;
 }
-*/
+
+void fb_draw_rect(
+	struct limine_framebuffer *fb,
+	uint32_t x, uint32_t y,
+	uint32_t w, uint32_t h,
+	Color c
+) {
+	for (uint32_t fx = 0; fx < w; fx++) {
+		for (uint32_t fy = 0; fy < h; fy++) {
+			fb_draw_pixel(fb, x + fx, y + fy, c);
+		}
+	}
+}
 

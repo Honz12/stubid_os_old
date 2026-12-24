@@ -13,6 +13,8 @@
 
 #define LSR_THRE      (1u << 5)
 
+FILE serial;
+
 void serial_init(void) {
 	outb(COM1_IER, 0x00);       // Disable serial interrupts.
 	outb(COM1_LCR, 0x80);       // Enable divisor latch.

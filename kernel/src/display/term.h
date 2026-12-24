@@ -34,4 +34,5 @@ void init_term(
 void term_set_color(struct io_stream *stream, enum term_color fg, enum term_color bg);
 void term_clear(struct io_stream *stream);
 void term_move(struct io_stream *stream, UVec origin);
+void term_goto(FILE *stream, uint8_t x, uint8_t y);
 

@@ -113,7 +113,7 @@ static void term_send(void *data, size_t size, struct io_stream *stream) {
 			case 0x01: // move caret X
 				{
 					int y = term->caret / term->width;
-					term->caret = y * term->height + value;
+					term->caret = y * term->width + value;
 				}
 				break;
 			case 0x02: // move caret Y
@@ -217,5 +217,13 @@ void term_move(struct io_stream *stream, UVec origin) {
 
 	struct term_data *term = (struct term_data*)stream->data;
 	term->origin = origin;
+}
+
+void term_goto(FILE *stream, uint8_t x, uint8_t y) {
+	if (stream->type != ST_TERM) return;
+
+	struct term_data *data = stream->data;
+
+	data->caret = x + y * data->width;
 }
 

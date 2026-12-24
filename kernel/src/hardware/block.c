@@ -17,13 +17,13 @@ const char *const block_dev_type_names[] = {
 static struct block_dev iso_dev = {
 	.name = "iso",
 	.type = BLOCK_DEV_ISO,
-	.io_base = 0x170,   // secondary IDE channel (QEMU default i440FX CDROM)
+	.io_base = 0x170, // secondary IDE channel (QEMU default i440FX CDROM)
 	.ctrl_base = 0x376,
-	.drive = 0,         // master
+	.drive = 0, // master
 	.pci_bus = 0,
-	.pci_slot = 31,     // ICH9 AHCI on QEMU q35 (00:1f.2)
+	.pci_slot = 31, // ICH9 AHCI on QEMU q35 (00:1f.2)
 	.pci_func = 2,
-	.ahci_port = 0xFF,  // auto-detect ATAPI port
+	.ahci_port = 0xFF, // auto-detect ATAPI port
 	.sector_size = 2048,
 	.present = 0
 };
@@ -31,9 +31,9 @@ static struct block_dev iso_dev = {
 static struct block_dev disk_dev = {
 	.name = "disk",
 	.type = BLOCK_DEV_ATA,
-	.io_base = 0x1F0,    // primary IDE channel
+	.io_base = 0x1F0, // primary IDE channel
 	.ctrl_base = 0x3F6,
-	.drive = 0,          // master
+	.drive = 0, // master
 	.sector_size = 512,
 	.present = 0
 };
@@ -109,6 +109,32 @@ int read_sector(struct block_dev *dev, uint64_t lba, void *dest) {
 
 	fprintf(&serial, "block[%s]: giving up lba=%u\n", dev->name, (uint32_t)lba);
 	return 1;
+}
+
+int write_sector(struct block_dev *dev, uint64_t lba, const void *source) {
+	if (!dev || !dev->present || !source) {
+		return -1;
+	}
+
+	switch (dev->type) {
+		case BLOCK_DEV_ATA:
+			fprintf(&serial, "Writing sector 0x%016lx with %p\n", lba, source);
+			return ata_write_sector(dev, lba, source);
+
+		case BLOCK_DEV_AHCI_ATA:
+			return -4;
+			//return ahci_write_sector(dev, lba, source);
+
+		case BLOCK_DEV_ATAPI:
+		case BLOCK_DEV_AHCI_ATAPI:
+			// Optické mechaniky / ISO jsou jen pro čtení
+			return -2;
+
+		case BLOCK_DEV_NONE:
+		case BLOCK_DEV_ISO:
+		default:
+			return -3;
+	}
 }
 
 struct block_dev *block_get_disk(const char *id) {

@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <memory.h>
+#include "libs/stdio.h"
 
 // GCC and Clang reserve the right to generate calls to the following 4
 // functions even if they are not directly called. They must be implemented as
@@ -69,3 +70,4 @@ int memcmp(const void *s1, const void *s2, size_t n) {
 
 	return 0;
 }
+

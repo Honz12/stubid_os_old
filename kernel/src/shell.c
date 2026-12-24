@@ -3,6 +3,7 @@
 #include "hardware/kalloc.h"
 #include "hardware/qemu.h"
 #include "display/term.h"
+#include "drivers/fs/fat32.h"
 
 typedef int (*command_fn)(
 	int argc, char **argv,
@@ -174,19 +175,22 @@ COMMAND_FN_DEF(dread) {
 		uint64_t lba;
 		str_to_uint_dec(argv[1], &lba);
 
-		fprintf(stdout, "LBA: %d\n", lba);
+		//fprintf(stdout, "LBA: %d\n", lba);
 
 		size_t buffer_size = selected_disk->sector_size;
 		void *buffer = kalloc(buffer_size);
+		dump_mem(buffer, buffer_size, 16, stdout);
 
 		if (!buffer) {
 			fprintf(stderr, "Failed to allocate %d bytes of buffer for sector read.\n", buffer_size);
 			return 1;
 		}
 
-		fprintf(stdout, "Buffer - pointer: %p, size: %d bytes\n", buffer, buffer_size);
+		//fprintf(stdout, "Buffer - pointer: %p, size: %d bytes\n", buffer, buffer_size);
 
 		read_sector(selected_disk, lba, buffer);
+
+		kfree(buffer);
 
 		return 0;
 	}
@@ -195,8 +199,27 @@ COMMAND_FN_DEF(dread) {
 	return 1;
 }
 
+COMMAND_FN_DEF(dformat) {
+	if (!selected_disk) {
+		fputs(stderr, "No disk device selected use `dsel <id>` to select one.\n");
+		return 1;
+	}
+	
+	if (!selected_disk->present) {
+		fputs(stderr, "The disk device is not present (initialized).\n");
+		return 1;
+	}
+
+	return fat32_format_disk(selected_disk, 0x40000, "STUBIDOS");
+}
+
 COMMAND_FN_DEF(shutdown) {
 	qemu_shutdown();
+	return 1;
+}
+
+COMMAND_FN_DEF(reboot) {
+	qemu_reboot();
 	return 1;
 }
 
@@ -280,11 +303,16 @@ int init_shell(uint32_t max_command_count) {
 	add_command("dinfo", &cmd_dinfo, &command_map);
 	add_command("dlist", &cmd_dlist, &command_map);
 	add_command("dread", &cmd_dread, &command_map);
+	add_command("dformat", &cmd_dformat, &command_map);
+
 	add_command("shutdown", &cmd_shutdown, &command_map);
+	add_command("reboot", &cmd_reboot, &command_map);
+
 	add_command("clear", &cmd_clear, &command_map);
 	add_command("help", &cmd_help, &command_map);
 	add_command("loop", &cmd_loop, &command_map);
 	add_command("echo", &cmd_echo, &command_map);
+
 	return 0;
 }
 

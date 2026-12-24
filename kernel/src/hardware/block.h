@@ -4,10 +4,11 @@
 
 typedef enum {
 	BLOCK_DEV_NONE = 0,
-	BLOCK_DEV_ISO,         // Auto-detect ISO device (legacy ATAPI or AHCI ATAPI)
-	BLOCK_DEV_ATAPI,       // Legacy IDE PIO CD/DVD (2048-byte sectors)
-	BLOCK_DEV_ATA,         // Legacy IDE PIO HDD (512-byte sectors)
-	BLOCK_DEV_AHCI_ATAPI   // AHCI SATA ATAPI CD/DVD (2048-byte sectors)
+	BLOCK_DEV_ISO,          // Auto-detect ISO device (legacy ATAPI or AHCI ATAPI)
+	BLOCK_DEV_ATAPI,        // Legacy IDE PIO CD/DVD (2048-byte sectors)
+	BLOCK_DEV_ATA,          // Legacy IDE PIO HDD (512-byte sectors)
+	BLOCK_DEV_AHCI_ATAPI,   // AHCI SATA ATAPI CD/DVD (2048-byte sectors)
+	BLOCK_DEV_AHCI_ATA      // AHCI SATA HDD (512-byte sectors)
 } block_dev_type;
 
 extern const char *const block_dev_type_names[];
@@ -46,6 +47,8 @@ int block_init_dev(struct block_dev *dev);
 // Read one sector/block at LBA into dest (must be at least dev->sector_size bytes).
 // Returns 0 on success, 1 on failure. Retries automatically, up to 3 tries max.
 int read_sector(struct block_dev *dev, uint64_t lba, void *dest);
+
+int write_sector(struct block_dev *dev, uint64_t lba, const void *source);
 
 // Searches the registered disk table for a disk device
 // Returns NULL on failiure

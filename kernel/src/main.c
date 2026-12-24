@@ -5,6 +5,7 @@
 #include <limine.h>
 #include "display/term.h"
 #include "libs/stdio.h"
+#include "input/keyboard.h"
 #include "hardware/apic.h"
 #include "hardware/gdt.h"
 #include "hardware/idt.h"
@@ -13,14 +14,12 @@
 #include "hardware/serial.h"
 #include "hardware/page_alloc.h"
 #include "hardware/block.h"
-#ifdef SMALL_FONT
-#include "fonts/consolefont.h"
-#else
-#include "fonts/jb_regular_font_data.h"
-#endif
+#include "fonts/jbr_12_font.h"
 #include "shell.h"
 
 #define MAIN_DISK_ID "disk"
+#define COMMAND_BUFFER_SIZE 64
+#define TERM_PADDING 4
 
 // Set the base revision to 6, this is recommended as this is the latest base
 // revision described by the Limine boot protocol specification. See
@@ -45,7 +44,92 @@ static noreturn void hcf(void) {
 	}
 }
 
-FILE serial;
+void shell_like_readln(char *buffer, char *last_buffer, size_t size) {
+	if (!buffer || size == 0) return;
+
+	buffer[0] = 0;
+	uint32_t p = 0;
+
+	puts("_\b");
+
+	while (1) {
+		int c = getc();
+
+		if (c == KEY_UP) {
+			//fputs(&serial, "Recovering last_buffer...\n");
+			memcpy(buffer, last_buffer, size);
+			puts(" \b");
+			while (p) {
+				puts("\b \b");
+				p--;
+			}
+			p = 0;
+			char *str = buffer;
+			while (*str) {
+				putc(*str);
+				str++;
+				p++;
+			}
+			puts("_\b");
+		}
+
+		if (c == '\n' || c == '\r') {
+			puts(" \n");
+			buffer[p] = 0;
+			return;
+		}
+
+		if (c == KEY_BACKSPACE || c == '\b') {
+			if (p > 0) {
+				p--;
+				buffer[p] = 0;
+				puts("\b_ \b\b");
+			}
+			continue;
+		}
+
+		if (c < 0x20 || c > 0x7E) continue;
+
+		if (p < size - 1) {
+			putc((char)c);
+			puts("_\b");
+
+			buffer[p] = (char)c;
+			p++;
+			buffer[p] = 0;
+		}
+	}
+}
+
+void print_ascii_image(char *img, size_t width, size_t height, uint8_t x, uint8_t y, FILE *term) {
+	for (int dy = 0; dy < height; dy++) {
+		//fprintf(&serial, "X: %d, Y: %d\n", x, y + dy);
+		term_goto(term, x, y + dy);
+		for (int dx = 0; dx < width; dx++) {
+			char c = img[dx + dy * width];
+			fputc(term, c);
+		}
+	}
+}
+
+void print_block_image(
+	struct limine_framebuffer *fb, char *img, size_t width, size_t height,
+	uint32_t x, uint32_t y,
+	uint32_t bw, uint32_t bh,
+	char fill_char, Color fg, Color bg
+) {
+	for (int dy = 0; dy < height; dy++) {
+		for (int dx = 0; dx < width; dx++) {
+			char c = img[dx + dy * width];
+			if (c == fill_char) {
+				fb_draw_rect(fb, x + dx * bw, y + dy * bh, bw, bh, fg);
+			}
+			else {
+				fb_draw_rect(fb, x + dx * bw, y + dy * bh, bw, bh, bg);
+			}
+		}
+	}
+}
 
 // The following will be our kernel's entry point. If renaming kmain() to
 // something else, make sure to change the linker script accordingly.
@@ -114,23 +198,17 @@ void kmain(void) {
 	term.id = 0xdeadbeef;
 
 	struct rastor_mono_ascii_font term_font;
-#ifdef SMALL_FONT
-	init_console_font(&term_font);
-#else
-	init_jb_font_font(&term_font);
-#endif
+	init_jbr12_font(&term_font);
 	fputs(&serial, "calling init_term\n");
 
-	uint32_t term_width = (screen->width - 32) / term_font.char_width;
-	uint32_t term_height = (screen->height - 32) / term_font.char_height;
+	uint32_t term_width = (screen->width - TERM_PADDING * 2) / term_font.char_width;
+	uint32_t term_height = (screen->height - TERM_PADDING * 2) / term_font.char_height;
 
 	init_term(&term, screen, &term_font, term_width, term_height);
 	fputs(&serial, "init_term done\n");
-	term_move(&term, (UVec){ 16, 16 });
+	term_move(&term, (UVec){ TERM_PADDING, TERM_PADDING });
 
 	stdio_bind_stream(&term);
-
-	printf("Welcome to StubidOS\n");
 
 	// Minimal interrupt setup: install our own GDT/IDT, remap the PIC so
 	// IRQ 1 lands at vector 0x21 instead of colliding with exception 0x08,
@@ -175,10 +253,64 @@ void kmain(void) {
 
 	init_shell(64);
 
+	char last_command_buffer[COMMAND_BUFFER_SIZE];
+
+	run_command("dsel " MAIN_DISK_ID, &serial, &serial);
+
+	//Display logo screen
+	
+	char logo[25 * 10] = {
+		"                         "
+		"  ########     ###       "
+		" #        #   #   #      "
+		" #   #####   #    #      "
+		" #           #   #  ###  "
+		"  ########    ###  #   # "
+		"          #         ##   "
+		" #        #       #   #  "
+		"  ########         ###   "
+		"                         "
+	};
+
+	printf("SCREEN %dx%d\n", screen->width, screen->height);
+
+	const char any_to_continue_msg[] = "Press any key to continue...";
+	fb_draw_string(
+		screen, &term_font,
+		(UVec){
+			(screen->width - term_font.char_width * sizeof(any_to_continue_msg)) / 2,
+			screen->height - term_font.char_height - TERM_PADDING
+		},
+		(char *)any_to_continue_msg,
+		LYELLOW, DBLACK
+	);
+
+	print_block_image(
+		screen, logo, 25, 10,
+		screen->width / 2 - 27 * 16 / 2,
+		screen->height / 2 - 10 * 24 / 2,
+		16, 24, '#', LYELLOW, DBLACK
+	);
+
+	getc();
+
+	term_set_color(&term, TERM_COLOR_DWHITE, TERM_COLOR_DBLACK);
+	term_clear(&term);
+	term.flush(&term);
+
+	FILE stdout;
+	merge_streams(&stdout, &term, &serial);
+
 	while (1) {
-		puts("Stubid > ");
-		char command_buffer[64];
-		readln(command_buffer, sizeof(command_buffer) / sizeof(char));
-		run_command(command_buffer, &term, &term);
+		fputs(&stdout, "Stubid > ");
+		char command_buffer[COMMAND_BUFFER_SIZE];
+		shell_like_readln(command_buffer, last_command_buffer, sizeof(command_buffer) / sizeof(char));
+		fputs(&serial, command_buffer);
+		fputc(&serial, '\n');
+		run_command(command_buffer, &stdout, &stdout);
+		if (command_buffer[0] != 0) {
+			//fputs(&serial, "Saving command_buffer...\n");
+			memcpy(last_command_buffer, command_buffer, COMMAND_BUFFER_SIZE);
+		}
 	}
 }

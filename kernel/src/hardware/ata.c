@@ -23,6 +23,9 @@
 #define ATA_CMD_IDENTIFY  0xEC
 #define ATA_CMD_READ_PIO  0x20
 
+#define ATA_CMD_WRITE_PIO   0x30
+#define ATA_CMD_CACHE_FLUSH 0xE7
+
 static inline uint8_t ata_status(struct block_dev *dev) {
 	return inb(dev->io_base + ATA_REG_STATUS);
 }
@@ -110,5 +113,70 @@ int ata_read_sector_once(struct block_dev *dev, uint64_t lba, void *dest) {
 
 	insw(dev->io_base + ATA_REG_DATA, dest, 256);
 	ata_io_wait400(dev);
+	return 0;
+}
+
+int ata_write_sector(struct block_dev *dev, uint64_t lba, const void *source)
+{
+	if (!dev || !dev->present || !source) {
+		return -1;
+	}
+	if (dev->sector_size != 512) {
+		return -1;
+	}
+	if (lba >= (1ULL << 28)) {
+		/* LBA28 supports up to 28 bits; add LBA48 (0x34) later if needed */
+		return -4;
+	}
+
+	if (ata_wait_not_bsy(dev) != 0) {
+		return -5;
+	}
+
+	/* Select drive + LBA mode (0xE0) + top 4 bits of LBA28 */
+	outb((uint16_t)(dev->io_base + ATA_REG_HDDEVSEL),
+	     (uint8_t)(0xE0 | (dev->drive << 4) | ((lba >> 24) & 0x0F)));
+	ata_io_wait400(dev);
+
+	if (ata_wait_not_bsy(dev) != 0) {
+		return -5;
+	}
+
+	/* Sector count = 1, plus LBA bits 0..23 */
+	outb((uint16_t)(dev->io_base + ATA_REG_SECCOUNT0), 1);
+	outb((uint16_t)(dev->io_base + ATA_REG_LBA0), (uint8_t)(lba & 0xFF));
+	outb((uint16_t)(dev->io_base + ATA_REG_LBA1), (uint8_t)((lba >> 8) & 0xFF));
+	outb((uint16_t)(dev->io_base + ATA_REG_LBA2), (uint8_t)((lba >> 16) & 0xFF));
+
+	/* Issue WRITE SECTORS (PIO) */
+	outb((uint16_t)(dev->io_base + ATA_REG_COMMAND), ATA_CMD_WRITE_PIO);
+
+	if (ata_wait_drq(dev) != 0) {
+		return -6;
+	}
+
+	/* Transfer 512 bytes = 256 16-bit words */
+	const uint16_t *words = (const uint16_t *)source;
+	for (uint32_t i = 0; i < 256; i++) {
+		outw((uint16_t)(dev->io_base + ATA_REG_DATA), words[i]);
+	}
+	ata_io_wait400(dev);
+
+	/* Wait for write completion */
+	if (ata_wait_not_bsy(dev) != 0) {
+		return -7;
+	}
+
+	uint8_t final_st = ata_status(dev);
+	if (final_st & (ATA_SR_ERR | ATA_SR_DF)) {
+		return -8;
+	}
+
+	/* Flush drive write cache */
+	outb((uint16_t)(dev->io_base + ATA_REG_COMMAND), ATA_CMD_CACHE_FLUSH);
+	if (ata_wait_not_bsy(dev) != 0) {
+		return -9;
+	}
+
 	return 0;
 }
