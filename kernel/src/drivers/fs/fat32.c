@@ -1360,7 +1360,7 @@ static void fat32_file_close(FILE *stream)
 	kfree(stream);
 }
 
-FILE *fat32_fopen(const char *path)
+FILE *fat32_fopen_flags(const char *path, int create, int truncate)
 {
 	fat32_volume_t *vol = fat32_active_vol();
 	if (!vol) return NULL;
@@ -1375,6 +1375,7 @@ FILE *fat32_fopen(const char *path)
 	fat32_lookup_t found;
 	if (!fat32_resolve_path(vol, comp, comp_len, comp_count, &found)) return NULL;
 	if (!found.found) {
+		if (!create) return NULL;
 		if (!fat32_create_entry(vol, found.parent_cluster,
 		                        comp[comp_count - 1], comp_len[comp_count - 1],
 		                        0x20,
@@ -1382,6 +1383,20 @@ FILE *fat32_fopen(const char *path)
 			return NULL;
 		}
 		found.found = 1;
+	} else if (truncate && (found.entry.attr & (ATTR_DIRECTORY | ATTR_VOLUME_ID)) == 0) {
+		uint32_t old_cluster = fat32_entry_cluster(&found.entry);
+		if (old_cluster >= 2) {
+			fat32_free_chain(vol, old_cluster);
+		}
+		fat32_write_le16((uint8_t *)&found.entry.fst_clus_hi, 0);
+		fat32_write_le16((uint8_t *)&found.entry.fst_clus_lo, 0);
+		fat32_write_le32((uint8_t *)&found.entry.file_size, 0);
+		uint8_t sec[FAT32_BPS];
+		if (read_sector(vol->dev, found.dir_lba, sec) == 0) {
+			fat32_dir_entry_t *de = (fat32_dir_entry_t *)(sec + found.dir_off);
+			*de = found.entry;
+			write_sector(vol->dev, found.dir_lba, sec);
+		}
 	}
 	if (found.entry.attr & (ATTR_DIRECTORY | ATTR_VOLUME_ID)) return NULL;
 
@@ -1426,6 +1441,11 @@ FILE *fat32_fopen(const char *path)
 	stream->seek = &fat32_file_seek;
 	stream->tell = &fat32_file_tell;
 	return stream;
+}
+
+FILE *fat32_fopen(const char *path)
+{
+	return fat32_fopen_flags(path, 1, 0);
 }
 
 void fat32_fclose(FILE *stream)

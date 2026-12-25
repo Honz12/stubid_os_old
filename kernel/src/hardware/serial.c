@@ -1,8 +1,11 @@
 #include "serial.h"
 #include "io.h"
+#include "spinlock.h"
 #include "../libs/types.h"
 
 #define COM1_BASE 0x3F8
+
+static spinlock_t serial_lock = 0;
 
 #define COM1_DATA     (COM1_BASE + 0)
 #define COM1_IER      (COM1_BASE + 1)
@@ -49,10 +52,12 @@ static void serial_stream_send(void *data, size_t size, struct io_stream *stream
 	(void)stream;
 	if (!data) return;
 
+	uint64_t flags = spin_lock_irq(&serial_lock);
 	const char *bytes = (const char *)data;
 	for (size_t i = 0; i < size; i++) {
 		serial_putc(bytes[i]);
 	}
+	spin_unlock_irq(&serial_lock, flags);
 }
 
 static void serial_stream_flush(struct io_stream *stream) {

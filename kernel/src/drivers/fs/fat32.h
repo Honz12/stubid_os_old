@@ -16,6 +16,7 @@ int fat32_mount(struct block_dev *dev);
 // Open a file on the mounted FAT32 volume for reading. Returns NULL on error.
 // Close with fat32_fclose(). Compatible with fgetc() / readln()-style reads.
 FILE *fat32_fopen(const char *path);
+FILE *fat32_fopen_flags(const char *path, int create, int truncate);
 void fat32_fclose(FILE *stream);
 
 // Create a directory on the mounted volume (idempotent). Returns 0 on success.

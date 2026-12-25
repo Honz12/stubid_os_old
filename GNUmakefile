@@ -77,6 +77,32 @@ run-hdd: $(IMAGE_NAME).hdd
 		-hda $(IMAGE_NAME).hdd \
 		$(QEMUFLAGS)
 
+# Toolchain for building userspace StubidOS apps.
+APP_CC := cc
+APP_CFLAGS := -O2 -pipe -Wall -Wextra -std=gnu11 -nostdlib -ffreestanding -fno-pie -fno-pic -m64 -mno-red-zone -fno-stack-protector
+APP_LDFLAGS := -static -nostdlib
+
+.PHONY: apps
+apps:
+	@mkdir -p preinstalled
+	@found=0; for d in user/apps/*; do \
+		[ -d "$$d" ] || continue; \
+		name=$$(basename "$$d"); \
+		ld="$$d/main.ld"; \
+		src=""; \
+		if [ -f "$$d/main.c" ]; then src="$$d/main.c"; \
+		elif [ -f "$$d/main.S" ]; then src="$$d/main.S"; fi; \
+		if [ -z "$$src" ] || [ ! -f "$$ld" ]; then \
+			echo "skip $$name (need main.c+main.ld or main.S+main.ld)"; \
+			continue; \
+		fi; \
+		echo "APP  $$name <- $$src"; \
+		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$src user/libs/syscalls.c user/libs/stdio.c -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/$$name || exit 1; \
+		found=1; \
+	done; \
+	if [ "$$found" -eq 0 ]; then echo "No apps found in user/apps/"; fi
+
+
 .PHONY: run-hdd-uefi
 run-hdd-uefi: edk2-ovmf-bins $(IMAGE_NAME).hdd
 	qemu-system-x86_64 \

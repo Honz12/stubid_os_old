@@ -18,3 +18,5 @@ extern FILE *shell_log;
 int run_command(char *command, FILE *out, FILE *err);
 int init_shell(uint32_t max_command_count);
 
+void demo_worker(void *arg);
+

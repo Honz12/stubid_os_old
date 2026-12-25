@@ -1,8 +1,11 @@
 #include "term.h"
 #include "../input/keyboard.h"
 #include "../hardware/kalloc.h"
+#include "../hardware/spinlock.h"
 
 #define TERM_TAB_SIZE 4
+
+static spinlock_t term_lock = 0;
 
 struct term_cell {
 	char c;
@@ -43,6 +46,8 @@ const Color term_colors[16] = {
 	LCYAN,
 	LWHITE
 };
+
+static void term_flush_internal(struct io_stream *stream);
 
 static void term_scroll(struct term_data *term) {
 	const uint32_t total_cells = term->width * term->height;
@@ -87,12 +92,32 @@ static void term_put_char(char c, struct term_data *term, struct io_stream *stre
 	}
 	if (term->caret >= term->width * term->height) {
 		term_scroll(term);
-		stream->flush(stream);
+		term_flush_internal(stream);
+	}
+}
+
+static void term_flush_internal(struct io_stream *stream) {
+	if (stream->type != ST_TERM) return;
+
+	struct term_data *term = (struct term_data*)stream->data;
+
+	for (uint32_t i = 0; i < term->width * term->height; i++) {
+		uint32_t gx = i % term->width;
+		uint32_t gy = i / term->width;
+
+		fb_draw_char(
+			term->fb, term->font,
+			gx * term->font->char_width + term->origin.x,
+			gy * term->font->char_height + term->origin.y,
+			term->cbuffer[i].c, term_colors[term->cbuffer[i].color & 0x0F],
+			term_colors[term->cbuffer[i].color >> 4]
+		);
 	}
 }
 
 static void term_send(void *data, size_t size, struct io_stream *stream) {
 	if (stream->type != ST_TERM || !data) return;
+	uint64_t flags = spin_lock_irq(&term_lock);
 	struct term_data *term = (struct term_data*)stream->data;
 
 	// Two-byte writes are special control commands (clear, move caret, color).
@@ -102,6 +127,7 @@ static void term_send(void *data, size_t size, struct io_stream *stream) {
 		for (size_t i = 0; i < size; i++) {
 			term_put_char(chars[i], term, stream);
 		}
+		spin_unlock_irq(&term_lock, flags);
 		return;
 	}
 
@@ -138,6 +164,7 @@ static void term_send(void *data, size_t size, struct io_stream *stream) {
 				break;
 		}
 	}
+	spin_unlock_irq(&term_lock, flags);
 }
 
 static void term_get(void *dest, size_t size, struct io_stream *stream) {
@@ -156,22 +183,9 @@ static void term_get(void *dest, size_t size, struct io_stream *stream) {
 }
 
 static void term_flush(struct io_stream *stream) {
-	if (stream->type != ST_TERM) return;
-
-	struct term_data *term = (struct term_data*)stream->data;
-
-	for (uint32_t i = 0; i < term->width * term->height; i++) {
-		uint32_t gx = i % term->width;
-		uint32_t gy = i / term->width;
-
-		fb_draw_char(
-			term->fb, term->font,
-			gx * term->font->char_width + term->origin.x,
-			gy * term->font->char_height + term->origin.y,
-			term->cbuffer[i].c, term_colors[term->cbuffer[i].color & 0x0F],
-			term_colors[term->cbuffer[i].color >> 4]
-		);
-	}
+	uint64_t flags = spin_lock_irq(&term_lock);
+	term_flush_internal(stream);
+	spin_unlock_irq(&term_lock, flags);
 }
 
 void term_seek(uint64_t c, FILE *stream) {

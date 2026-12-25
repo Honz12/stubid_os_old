@@ -1,6 +1,7 @@
 #include "keyboard.h"
 #include "../hardware/io.h"
 #include "../hardware/pic.h"
+#include "../hardware/sched.h"
 
 #include <stdint.h>
 
@@ -12,6 +13,7 @@ static volatile int key_ring[KEY_RING_SIZE];
 static volatile uint32_t key_head;
 static volatile uint32_t key_tail;
 static volatile bool shift_down;
+static volatile bool ctrl_down;
 static volatile bool extended;
 
 static const int unshifted[128] = {
@@ -73,6 +75,7 @@ bool keyboard_pop(int *out) {
 int keyboard_getc(void) {
 	int c;
 	while (!keyboard_pop(&c)) {
+		sched_maybe_yield();
 		__asm__ volatile("hlt" ::: "memory");
 	}
 	return c;
@@ -150,7 +153,10 @@ void ps2_keyboard_irq_handler(void) {
 	extended = false;
 
 	if (was_extended) {
-		if (!released) {
+		if (code == 0x1D) {
+			ctrl_down = !released;
+			key_push(KEY_RIGHT_CTRL);
+		} else if (!released) {
 			int key = map_extended(code);
 			if (key == 0) {
 				int ch = shift_down ? shifted[code] : unshifted[code];
@@ -161,10 +167,21 @@ void ps2_keyboard_irq_handler(void) {
 	} else if (code == 0x2A || code == 0x36) {
 		shift_down = !released;
 		key_push(code == 0x2A ? KEY_LEFT_SHIFT : KEY_RIGHT_SHIFT);
+	} else if (code == 0x1D) {
+		ctrl_down = !released;
+		key_push(KEY_LEFT_CTRL);
 	} else {
 		int ch = shift_down ? shifted[code] : unshifted[code];
 		if (ch) {
-			if (!released) key_push(ch);
+			if (!released) {
+				if (ctrl_down && (ch == 'c' || ch == 'C')) {
+					extern void sched_request_kill_fg(void);
+					sched_request_kill_fg();
+					key_push(3); // ETX / Ctrl-C
+				} else {
+					key_push(ch);
+				}
+			}
 		} else {
 			int key = map_non_char(code);
 			if (key && !released) key_push(key);

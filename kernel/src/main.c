@@ -13,6 +13,8 @@
 #include "hardware/pic.h"
 #include "hardware/serial.h"
 #include "hardware/page_alloc.h"
+#include "hardware/sched.h"
+#include "hardware/syscall.h"
 #include "hardware/block.h"
 #include "fonts/jbr_12_font.h"
 #include "shell.h"
@@ -131,6 +133,25 @@ void print_block_image(
 	}
 }
 
+// Background demo process: runs concurrently with the shell and reports
+// progress over COM1 so terminal input/output stays untouched.
+void demo_worker(void *arg) {
+	(void)arg;
+	uint64_t last = sched_jiffies();
+	for (;;) {
+		struct process *self = sched_current();
+		uint64_t now = sched_jiffies();
+		if (now >= last + 100) {
+			last = now;
+			fprintf(&serial, "[proc %lu:%s] running (jiffies=%lu)\n",
+			        (unsigned long)(self ? self->pid : 0),
+			        self ? self->name : "?",
+			        (unsigned long)now);
+		}
+		sched_maybe_yield();
+	}
+}
+
 // The following will be our kernel's entry point. If renaming kmain() to
 // something else, make sure to change the linker script accordingly.
 void kmain(void) {
@@ -220,6 +241,7 @@ void kmain(void) {
 	for (uint16_t vector = 0; vector < 256; vector++) {
 		idt_set_gate((uint8_t)vector, (uint64_t)isr_default, 0x08, 0x8E);
 	}
+	idt_set_gate(0x20, (uint64_t)irq0_timer_stub, 0x08, 0x8E);
 	idt_set_gate(0x21, (uint64_t)irq1_keyboard_stub, 0x08, 0x8E);
 	fputs(&serial, "loading IDT\n");
 	idt_load();
@@ -253,6 +275,13 @@ void kmain(void) {
 	}
 
 	init_shell(64);
+
+	// Start the preemptive scheduler: current execution becomes pid 1
+	// ("shell") and two background processes run alongside it.
+	syscall_init();
+	sched_init();
+	sched_create("worker0", &demo_worker, (void *)0);
+	sched_create("worker1", &demo_worker, (void *)1);
 
 	char last_command_buffer[COMMAND_BUFFER_SIZE];
 

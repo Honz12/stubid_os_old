@@ -4,8 +4,11 @@
 #include "atapi.h"
 #include "ahci.h"
 #include "serial.h"
+#include "spinlock.h"
 #include "../libs/stdio.h"
 #include "../libs/string.h"
+
+static spinlock_t block_lock = 0;
 
 const char *const block_dev_type_names[] = {
 	"None",
@@ -192,6 +195,7 @@ int read_sector(struct block_dev *dev, uint64_t lba, void *dest) {
 		return 1;
 	}
 
+	uint64_t flags = spin_lock_irq(&block_lock);
 	for (int attempt = 1; attempt <= 3; attempt++) {
 		int rc = read_sector_once(dev, lba, dest);
 		if (rc == 0) {
@@ -199,6 +203,7 @@ int read_sector(struct block_dev *dev, uint64_t lba, void *dest) {
 				fprintf(&serial, "block[%s]: lba=%u ok on attempt %d\n",
 					dev->name, (uint32_t)lba, attempt);
 			}
+			spin_unlock_irq(&block_lock, flags);
 			return 0;
 		}
 
@@ -207,6 +212,7 @@ int read_sector(struct block_dev *dev, uint64_t lba, void *dest) {
 	}
 
 	fprintf(&serial, "block[%s]: giving up lba=%u\n", dev->name, (uint32_t)lba);
+	spin_unlock_irq(&block_lock, flags);
 	return 1;
 }
 
@@ -215,25 +221,30 @@ int write_sector(struct block_dev *dev, uint64_t lba, const void *source) {
 		return -1;
 	}
 
+	uint64_t flags = spin_lock_irq(&block_lock);
+	int rc;
 	switch (dev->type) {
 		case BLOCK_DEV_ATA:
-			//fprintf(&serial, "Writing sector 0x%016lx with %p\n", lba, source);
-			return ata_write_sector(dev, lba, source);
+			rc = ata_write_sector(dev, lba, source);
+			break;
 
 		case BLOCK_DEV_AHCI_ATA:
-			return -4;
-			//return ahci_write_sector(dev, lba, source);
+			rc = -4;
+			break;
 
 		case BLOCK_DEV_ATAPI:
 		case BLOCK_DEV_AHCI_ATAPI:
-			// Optické mechaniky / ISO jsou jen pro čtení
-			return -2;
+			rc = -2; // read-only media
+			break;
 
 		case BLOCK_DEV_NONE:
 		case BLOCK_DEV_ISO:
 		default:
-			return -3;
+			rc = -3;
+			break;
 	}
+	spin_unlock_irq(&block_lock, flags);
+	return rc;
 }
 
 struct block_dev *block_get_disk(const char *id) {

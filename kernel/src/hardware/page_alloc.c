@@ -140,6 +140,31 @@ uint64_t pmm_alloc_page(void) {
 	return 0; // Out of physical pages
 }
 
+// Allocate `count` physically contiguous frames (needed for heap growth and
+// multi-page kernel allocations such as process stacks).
+uint64_t pmm_alloc_pages(uint64_t count) {
+	if (count == 0) return 0;
+	if (count > pmm_total_frames) return 0;
+
+	uint64_t tried = 0;
+	while (tried <= pmm_total_frames - count) {
+		uint64_t start = (pmm_search_hint + tried) % pmm_total_frames;
+		if (start + count > pmm_total_frames) {
+			tried += pmm_total_frames - start;
+			continue;
+		}
+		uint64_t i = 0;
+		while (i < count && !bitmap_test(start + i)) i++;
+		if (i == count) {
+			for (uint64_t j = 0; j < count; j++) bitmap_set(start + j);
+			pmm_search_hint = (start + count) % pmm_total_frames;
+			return start * PAGE_SIZE;
+		}
+		tried += i + 1;
+	}
+	return 0;
+}
+
 void pmm_free_page(uint64_t phys_addr) {
 	uint64_t frame = phys_addr / PAGE_SIZE;
 	if (frame < pmm_total_frames) {
@@ -148,4 +173,63 @@ void pmm_free_page(uint64_t phys_addr) {
 			pmm_search_hint = frame;
 		}
 	}
+}
+
+uint64_t vmm_current_pml4(void) {
+	uint64_t cr3;
+	__asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+	return cr3 & ~(PAGE_SIZE - 1);
+}
+
+void vmm_switch(uint64_t pml4_phys) {
+	__asm__ volatile("mov %0, %%cr3" :: "r"(pml4_phys) : "memory");
+}
+
+uint64_t vmm_new_user_pml4(void) {
+	uint64_t *new_pml4 = alloc_zero_page();
+	if (!new_pml4) return 0;
+	uint64_t cur = vmm_current_pml4();
+	uint64_t *cur_pml4 = (uint64_t *)phys_to_virt(cur);
+	// Share upper half (kernel/hhdm) mappings.
+	for (int i = 256; i < 512; i++) new_pml4[i] = cur_pml4[i];
+	// Leave lower half empty for user mappings.
+	return virt_to_phys(new_pml4);
+}
+
+static uint64_t *get_or_alloc_table(uint64_t *table, uint16_t idx, uint64_t flags) {
+	uint64_t entry = table[idx];
+	if (entry & PTE_PRESENT) {
+		// Ensure requested flags (USER/WRITE) are present on intermediate levels.
+		uint64_t needed = (flags & (VMM_FLAG_USER | VMM_FLAG_WRITE));
+		if ((entry & needed) != needed) {
+			table[idx] = entry | needed;
+		}
+		return (uint64_t *)phys_to_virt(entry & ~(PAGE_SIZE - 1));
+	}
+	uint64_t *next = alloc_zero_page();
+	if (!next) return NULL;
+	table[idx] = virt_to_phys(next) | PTE_PRESENT | PTE_WRITE | (flags & VMM_FLAG_USER ? VMM_FLAG_USER : 0);
+	return next;
+}
+
+int vmm_map_page(uint64_t pml4_phys, uint64_t virt, uint64_t phys, uint64_t flags) {
+	uint64_t *pml4 = (uint64_t *)phys_to_virt(pml4_phys & ~(PAGE_SIZE - 1));
+	uint16_t pml4_i = (virt >> 39) & 0x1FF;
+	uint16_t pdpt_i = (virt >> 30) & 0x1FF;
+	uint16_t pd_i   = (virt >> 21) & 0x1FF;
+	uint16_t pt_i   = (virt >> 12) & 0x1FF;
+
+	uint64_t *pdpt = get_or_alloc_table(pml4, pml4_i, flags);
+	if (!pdpt) return -1;
+	uint64_t *pd = get_or_alloc_table(pdpt, pdpt_i, flags);
+	if (!pd) return -1;
+	uint64_t *pt = get_or_alloc_table(pd, pd_i, flags);
+	if (!pt) return -1;
+
+	uint64_t pte = (phys & ~(PAGE_SIZE - 1)) | PTE_PRESENT;
+	if (flags & VMM_FLAG_WRITE) pte |= PTE_WRITE;
+	if (flags & VMM_FLAG_USER)  pte |= VMM_FLAG_USER;
+	pt[pt_i] = pte;
+	__asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
+	return 0;
 }
