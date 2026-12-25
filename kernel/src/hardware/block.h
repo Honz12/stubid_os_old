@@ -14,7 +14,8 @@ typedef enum {
 extern const char *const block_dev_type_names[];
 
 struct block_dev {
-	const char *name;       // human-readable name ("iso", "disk")
+	const char *id;         // stable selection id ("disk0", "iso0", ...)
+	char name[12];          // display name: FS label or fallback id
 	block_dev_type type;
 
 	// Legacy IDE fields (BLOCK_DEV_ATAPI / BLOCK_DEV_ATA)
@@ -44,6 +45,14 @@ extern struct block_dev *disk_devices[MAX_DISK_DEVICES];
 
 // Probe/identify a device. Returns 0 on success, 1 on failure.
 int block_init_dev(struct block_dev *dev);
+
+// Return the first registered device that is a writable ATA/AHCI-ATA disk.
+struct block_dev *block_get_primary_ata(void);
+
+// Scan for disk devices (ATA primary, ATAPI secondary, AHCI via PCI config
+// space). Registers discovered devices in disk_devices[] and returns how
+// many were found.
+int block_scan_devices(void);
 
 // Read one sector/block at LBA into dest (must be at least dev->sector_size bytes).
 // Returns 0 on success, 1 on failure. Retries automatically, up to 3 tries max.

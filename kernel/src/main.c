@@ -17,7 +17,7 @@
 #include "fonts/jbr_12_font.h"
 #include "shell.h"
 
-#define MAIN_DISK_ID "disk"
+#define MAIN_DISK_ID "disk0"
 #define COMMAND_BUFFER_SIZE 64
 #define TERM_PADDING 4
 
@@ -238,23 +238,18 @@ void kmain(void) {
 	fputs(&serial, "enabling interrupts\n");
 	__asm__ volatile("sti" ::: "memory");
 
+	// Scan for disk devices (ATA primary, ATAPI secondary, AHCI via PCI).
+	if (block_scan_devices() <= 0) {
+		printf("No disk devices found.");
+		hcf();
+	}
+
 	// Initializing disk
 	struct block_dev *main_disk = block_get_disk(MAIN_DISK_ID);
 
 	if (!main_disk) {
 		printf("Failed to find disk '" MAIN_DISK_ID "'. this should be the main disk");
 		hcf();
-	}
-
-	if (block_init_dev(main_disk)) {
-		printf("Failed to init main disk.");
-		hcf();
-	}
-
-	// Probe the CD-ROM so `install` (and `dsel iso`) can read from the ISO.
-	struct block_dev *boot_iso = block_get_disk("iso");
-	if (boot_iso) {
-		block_init_dev(boot_iso);
 	}
 
 	init_shell(64);

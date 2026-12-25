@@ -21,6 +21,11 @@ void fat32_fclose(FILE *stream);
 // Create a directory on the mounted volume (idempotent). Returns 0 on success.
 int fat32_mkdir(const char *path);
 
+// If dev has a FAT32 volume with a non-empty label, copy the label (NUL
+// terminated, trailing spaces trimmed) into out. Returns 0 on success,
+// 1 if there is no readable label.
+int fat32_volume_label(struct block_dev *dev, char *out, size_t cap);
+
 // List entries of a directory ("/" for root). Prints to out, or to the
 // bound stdio stream when out is NULL. Returns 0 on success, 1 on failure.
 int list_dir(const char *path, FILE *out);

@@ -32,6 +32,8 @@ struct block_dev *selected_disk = NULL;
 FILE *shell_log = NULL;
 static struct command_map command_map;
 
+#define PC_WRITE(value) out->argv[out->argc][caret] = (value)
+
 int parse_command(char *command, struct parsed_command *out, struct io_stream *err) {
 	out->argc = 0;
 	int caret = 0;
@@ -49,8 +51,41 @@ int parse_command(char *command, struct parsed_command *out, struct io_stream *e
 					if (*command == '"') {
 						string_open = !string_open;
 					}
+					else if (*command == '\\') {
+						command++;
+						switch (*command) {
+							case 'n':
+								PC_WRITE('\n');
+								break;
+							case 't':
+								PC_WRITE('\t');
+								break;
+							case 'b':
+								PC_WRITE('\b');
+								break;
+							case 'a':
+								PC_WRITE('\a');
+								break;
+							case '0':
+								PC_WRITE('\0');
+								break;
+							case 'e':
+								PC_WRITE('\x1b');
+								break;
+							case '"':
+								PC_WRITE('"');
+								break;
+							case '\'':
+								PC_WRITE('\'');
+								break;
+							default:
+								PC_WRITE(*command);
+								break;
+						}
+						command++;
+					}
 					else {
-						out->argv[out->argc][caret] = *command;
+						PC_WRITE(*command);
 						caret++;
 					}
 				}
@@ -105,6 +140,7 @@ int exec_command(
 		fprintf(err, "Failed to execute command: Unknown command '%s'.\n", command);
 		return 1;
 	}
+	
 	return entry(cmd->argc, call_argv, out, err);
 }
 
@@ -114,7 +150,23 @@ COMMAND_FN_DEF(dsel) {
 		selected_disk = block_get_disk(dev_name);
 		if (selected_disk) {
 			fat32_mount(selected_disk);
-			fprintf(stdout, "Selected disk device '%s' (%p)\n", dev_name, selected_disk);
+			// If the disk has a FAT32 volume, show its label;
+			// otherwise show the device id (e.g., "disk0").
+			char label[12];
+			const char *display = selected_disk->name;
+			if (fat32_volume_label(selected_disk, label, sizeof(label)) == 0 && label[0]) {
+				// replace the device name field with the FS label
+				int i = 0;
+				while (label[i] && i < (int)sizeof(selected_disk->name) - 1) {
+					selected_disk->name[i] = label[i];
+					i++;
+				}
+				selected_disk->name[i] = '\0';
+				display = selected_disk->name;
+			} else if (selected_disk->id) {
+				display = selected_disk->id;
+			}
+			fprintf(stdout, "Selected disk device '%s' (%p)\n", display, selected_disk);
 			return 0;
 		}
 		else {
@@ -136,7 +188,8 @@ COMMAND_FN_DEF(dinfo) {
 		return 1;
 	}
 
-	fprintf(stdout, "INFO OF VOLUME '%s':\n", selected_disk->name);
+	fprintf(stdout, "INFO OF VOLUME '%s' (id=%s):\n", selected_disk->name,
+	        selected_disk->id ? selected_disk->id : "?");
 	fprintf(stdout, "Volume type: %s\n", block_dev_type_names[selected_disk->type]);
 	fprintf(stdout, "Sector size: %d bytes\n", selected_disk->sector_size);
 	fprintf(stdout, "Present?: %s\n", selected_disk->present ? "true" : "false");
@@ -153,7 +206,7 @@ COMMAND_FN_DEF(dlist) {
 			fprintf(
 				stdout,
 				"| %8s | %5d bytes |\n",
-				disk_devices[i]->name,
+				disk_devices[i]->name[0] ? disk_devices[i]->name : (disk_devices[i]->id ? disk_devices[i]->id : "?"),
 				disk_devices[i]->sector_size
 			);
 		}

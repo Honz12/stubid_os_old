@@ -130,7 +130,7 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 	struct block_dev *disk = selected_disk;
 	if (!disk || !disk->present ||
 	    (disk->type != BLOCK_DEV_ATA && disk->type != BLOCK_DEV_AHCI_ATA)) {
-		disk = block_get_disk("disk");
+		disk = block_get_primary_ata();
 	}
 	if (!disk || !disk->present ||
 	    (disk->type != BLOCK_DEV_ATA && disk->type != BLOCK_DEV_AHCI_ATA)) {

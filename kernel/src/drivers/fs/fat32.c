@@ -416,6 +416,28 @@ int fat32_format_disk(struct block_dev *dev, uint32_t total_sectors, const char 
 /* Volume mount and FAT chain helpers                                  */
 /* ------------------------------------------------------------------ */
 
+int fat32_volume_label(struct block_dev *dev, char *out, size_t cap)
+{
+	if (!dev || !dev->present || !out || cap == 0) return 1;
+
+	uint8_t sec[FAT32_BPS];
+	if (read_sector(dev, 0, sec) != 0) return 1;
+
+	// FAT32 volume label lives at offset 71 in the boot sector, 11 bytes.
+	const uint8_t *label = sec + 71;
+	size_t len = 11;
+	while (len > 0 && label[len - 1] == ' ') len--;
+	if (len == 0 || len >= cap) return 1;
+	// "NO NAME" is the default; treat as no label.
+	int is_no_name = (len == 7 &&
+		label[0]=='N' && label[1]=='O' && label[2]==' ' &&
+		label[3]=='N' && label[4]=='A' && label[5]=='M' && label[6]=='E');
+	if (is_no_name) return 1;
+	for (size_t i = 0; i < len; i++) out[i] = (char)label[i];
+	out[len] = '\0';
+	return 0;
+}
+
 int fat32_mount(struct block_dev *dev)
 {
 	if (!dev || !dev->present) return 1;
@@ -447,6 +469,18 @@ int fat32_mount(struct block_dev *dev)
 
 	if (fat32_vol.fat_buf) kfree(fat32_vol.fat_buf);
 	fat32_vol.dev = dev;
+	// If the volume has a label, replace the device display name with it.
+	{
+		char label[12];
+		if (fat32_volume_label(dev, label, sizeof(label)) == 0) {
+			size_t i = 0;
+			while (label[i] && i + 1 < sizeof(dev->name)) {
+				dev->name[i] = label[i];
+				i++;
+			}
+			dev->name[i] = '\0';
+		}
+	}
 	fat32_vol.bps = bpb->bytes_per_sector;
 	fat32_vol.spc = bpb->sectors_per_cluster;
 	fat32_vol.reserved = bpb->reserved_sector_count;
@@ -467,7 +501,7 @@ static fat32_volume_t *fat32_active_vol(void)
 	if (fat32_vol.dev && fat32_vol.dev->present && fat32_vol.fat_buf) {
 		return &fat32_vol;
 	}
-	struct block_dev *disk = block_get_disk("disk");
+	struct block_dev *disk = block_get_primary_ata();
 	if (!disk || !disk->present) return NULL;
 	if (fat32_mount(disk) != 0) return NULL;
 	return &fat32_vol;
