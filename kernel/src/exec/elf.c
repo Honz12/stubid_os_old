@@ -292,7 +292,7 @@ static int apply_rel_table(uint64_t pml4, uint64_t base, uint64_t rel_addr, uint
 	return 0;
 }
 
-int elf_load_path(const char *path, elf_image_t *out) {
+int elf_load_path(const char *path, int argc, char *const argv[], elf_image_t *out) {
 	if (!path || !out) return -1;
 	FILE *f = fat32_fopen(path);
 	if (!f) {
@@ -411,11 +411,44 @@ int elf_load_path(const char *path, elf_image_t *out) {
 		return -16;
 	}
 
-	uint64_t sp = USER_STACK_TOP - 8;
+	/* Build Linux x86_64 initial stack:
+	 *   argc
+	 *   argv[0]..argv[argc-1], NULL
+	 *   envp[0] = NULL
+	 *   (strings stored above, referenced by argv pointers)
+	 */
+	if (argc < 0) argc = 0;
+	uint64_t sp = USER_STACK_TOP;
+
+	/* Copy argument strings onto stack (top area) and record user pointers. */
+	uint64_t argv_user[64];
+	int argc_clamped = argc > 64 ? 64 : argc;
+	for (int i = argc_clamped - 1; i >= 0; i--) {
+		const char *s = (argv && argv[i]) ? argv[i] : "";
+		uint64_t len = 0;
+		while (s[len]) len++;
+		len++; /* NUL */
+		sp -= len;
+		copy_to_user(pml4, sp, s, len);
+		argv_user[i] = sp;
+	}
+
+	/* Align down to 16 bytes, then ensure SysV ABI: (%rsp+8) is 16-aligned on entry.
+	 * We want final rsp % 16 == 0 here; iretq will land with that rsp. */
+	sp &= ~15ULL;
+
+	/* envp NULL */
 	uint64_t zero = 0;
 	sp -= 8; copy_to_user(pml4, sp, &zero, 8);
+	/* argv NULL terminator */
 	sp -= 8; copy_to_user(pml4, sp, &zero, 8);
-	sp -= 8; copy_to_user(pml4, sp, &zero, 8);
+	/* argv pointers in reverse */
+	for (int i = argc_clamped - 1; i >= 0; i--) {
+		sp -= 8; copy_to_user(pml4, sp, &argv_user[i], 8);
+	}
+	/* argc */
+	uint64_t argc64 = (uint64_t)argc_clamped;
+	sp -= 8; copy_to_user(pml4, sp, &argc64, 8);
 
 	uint64_t entry = eh.e_entry + (eh.e_type == ET_DYN ? base : 0);
 	out->entry = entry;

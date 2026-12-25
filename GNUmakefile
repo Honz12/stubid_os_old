@@ -79,7 +79,7 @@ run-hdd: $(IMAGE_NAME).hdd
 
 # Toolchain for building userspace StubidOS apps.
 APP_CC := cc
-APP_CFLAGS := -O2 -pipe -Wall -Wextra -std=gnu11 -nostdlib -ffreestanding -fno-pie -fno-pic -m64 -mno-red-zone -fno-stack-protector
+APP_CFLAGS := -O2 -pipe -Wall -Wextra -std=gnu11 -nostdlib -ffreestanding -fno-pie -fno-pic -m64 -mno-red-zone -fno-stack-protector -mno-mmx -mno-sse -mno-sse2 -mno-80387
 APP_LDFLAGS := -static -nostdlib
 
 .PHONY: apps
@@ -97,7 +97,8 @@ apps:
 			continue; \
 		fi; \
 		echo "APP  $$name <- $$src"; \
-		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$src user/libs/syscalls.c user/libs/stdio.c -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/$$name || exit 1; \
+		crt=""; if [ -f "$$d/main.c" ]; then crt="user/libs/crt0.c"; fi; \
+		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$crt $$src user/libs/syscalls.c user/libs/stdio.c -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/$$name || exit 1; \
 		found=1; \
 	done; \
 	if [ "$$found" -eq 0 ]; then echo "No apps found in user/apps/"; fi

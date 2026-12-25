@@ -29,7 +29,8 @@ trap cleanup EXIT INT TERM
 mkdir -p "${RUN_DIR}"
 
 # 1. Build the OS ISO
-make all
+make apps
+make -j4
 
 if [[ ! -f "${ISO_PATH}" ]]; then
   echo "Error: ${ISO_PATH} was not found after 'make all'." >&2

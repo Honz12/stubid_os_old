@@ -124,7 +124,7 @@ static command_fn find_command_fn(const char *iden, struct command_map *cmap) {
 	return NULL;
 }
 
-static int resolve_elf_path(const char *name, elf_image_t *img, const char **used_out) {
+static int resolve_elf_path(const char *name, int argc, char *const argv[], elf_image_t *img, const char **used_out) {
 	if (!name || !name[0]) return -1;
 	char path[128];
 	char path2[128];
@@ -145,7 +145,7 @@ static int resolve_elf_path(const char *name, elf_image_t *img, const char **use
 	}
 	int saw_notfound = 0;
 	for (int i = 0; i < n; i++) {
-		int rc = elf_load_path(candidates[i], img);
+		int rc = elf_load_path(candidates[i], argc, argv, img);
 		if (rc == 0) { if (used_out) *used_out = candidates[i]; return 0; }
 		if (rc == -2) saw_notfound = 1;
 		else return rc;
@@ -156,7 +156,9 @@ static int resolve_elf_path(const char *name, elf_image_t *img, const char **use
 static int try_exec_program(struct parsed_command *cmd, FILE *out, FILE *err) {
 	elf_image_t img;
 	const char *used = NULL;
-	int rc = resolve_elf_path(cmd->argv[0], &img, &used);
+	char *argv_ptrs[MAX_ARG_COUNT];
+	for (int i = 0; i < cmd->argc; i++) argv_ptrs[i] = cmd->argv[i];
+	int rc = resolve_elf_path(cmd->argv[0], cmd->argc, argv_ptrs, &img, &used);
 	if (rc == -1) return -1;
 	if (rc != 0) {
 		fprintf(err, "exec: failed to load '%s' (err=%d)\n", cmd->argv[0], rc);
@@ -252,7 +254,9 @@ static uint64_t spawn_elf_program(struct parsed_command *cmd, FILE *out, FILE *e
 	(void)out;
 	elf_image_t img;
 	const char *used = NULL;
-	int rc = resolve_elf_path(cmd->argv[0], &img, &used);
+	char *argv_ptrs[MAX_ARG_COUNT];
+	for (int i = 0; i < cmd->argc; i++) argv_ptrs[i] = cmd->argv[i];
+	int rc = resolve_elf_path(cmd->argv[0], cmd->argc, argv_ptrs, &img, &used);
 	if (rc == -1) return 0;
 	if (rc != 0) {
 		fprintf(err, "exec: failed to load '%s' (err=%d)\n", cmd->argv[0], rc);

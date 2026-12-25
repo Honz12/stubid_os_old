@@ -1,0 +1,13 @@
+-std=gnu11
+-ffreestanding
+-nostdlib
+-fno-builtin
+-mno-mmx
+-mno-sse
+-mno-sse2
+-mno-80387
+-m64
+-I../libs
+-I..
+-Wall
+-Wextra
