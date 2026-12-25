@@ -316,6 +316,30 @@ COMMAND_FN_DEF(fwrite) {
 	return written == len ? 0 : 1;
 }
 
+COMMAND_FN_DEF(rm) {
+	if (argc != 2) {
+		fputs(stderr, "Expected one argument: rm <path>\n");
+		return 1;
+	}
+	if (fat32_remove(argv[1]) != 0) {
+		fprintf(stderr, "Failed to remove '%s'.\n", argv[1]);
+		return 1;
+	}
+	return 0;
+}
+
+COMMAND_FN_DEF(rmdir) {
+	if (argc != 2) {
+		fputs(stderr, "Expected one argument: rmdir <path>\n");
+		return 1;
+	}
+	if (fat32_remove_dir(argv[1]) != 0) {
+		fprintf(stderr, "Failed to remove directory '%s'.\n", argv[1]);
+		return 1;
+	}
+	return 0;
+}
+
 COMMAND_FN_DEF(shutdown) {
 	qemu_shutdown();
 	return 1;
@@ -420,6 +444,8 @@ int init_shell(uint32_t max_command_count) {
 	add_command("ls", &cmd_ls, &command_map);
 	add_command("fcat", &cmd_fcat, &command_map);
 	add_command("fwrite", &cmd_fwrite, &command_map);
+	add_command("rm", &cmd_rm, &command_map);
+	add_command("rmdir", &cmd_rmdir, &command_map);
 
 	add_command("shutdown", &cmd_shutdown, &command_map);
 	add_command("reboot", &cmd_reboot, &command_map);

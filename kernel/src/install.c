@@ -138,7 +138,18 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 		return 1;
 	}
 
-	struct block_dev *iso_dev = block_get_disk("iso");
+	struct block_dev *iso_dev = block_get_disk("iso0");
+	if (!iso_dev) iso_dev = block_get_disk("iso");
+	if (!iso_dev) {
+		for (int i = 0; i < MAX_DISK_DEVICES; i++) {
+			struct block_dev *d = disk_devices[i];
+			if (!d) continue;
+			if (d->type == BLOCK_DEV_ATAPI || d->type == BLOCK_DEV_AHCI_ATAPI || d->type == BLOCK_DEV_ISO) {
+				iso_dev = d;
+				break;
+			}
+		}
+	}
 	if (iso_dev && !iso_dev->present) block_init_dev(iso_dev);
 	iso9660_t iso_fs;
 	if (!iso_dev || !iso_dev->present || iso9660_mount(&iso_fs, iso_dev) != 0) {

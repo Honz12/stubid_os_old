@@ -21,6 +21,14 @@ void fat32_fclose(FILE *stream);
 // Create a directory on the mounted volume (idempotent). Returns 0 on success.
 int fat32_mkdir(const char *path);
 
+// Remove a regular file from the mounted volume. Returns 0 on success.
+// Fails for missing paths, directories, and volume-label entries.
+int fat32_remove(const char *path);
+
+// Remove a directory and all files/subdirectories inside it. Returns 0 on success.
+// Fails for missing paths, non-directories, and the root directory.
+int fat32_remove_dir(const char *path);
+
 // If dev has a FAT32 volume with a non-empty label, copy the label (NUL
 // terminated, trailing spaces trimmed) into out. Returns 0 on success,
 // 1 if there is no readable label.
