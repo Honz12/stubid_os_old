@@ -98,7 +98,8 @@ apps:
 		fi; \
 		echo "APP  $$name <- $$src"; \
 		crt=""; if [ -f "$$d/main.c" ]; then crt="user/libs/crt0.c"; fi; \
-		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$crt $$src user/libs/syscalls.c user/libs/stdio.c -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/$$name || exit 1; \
+		libsrc=""; for f in user/libs/*.c; do [ "$$f" = "user/libs/crt0.c" ] && continue; [ -f "$$f" ] && libsrc="$$libsrc $$f"; done; \
+		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$crt $$src $$libsrc -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/$$name || exit 1; \
 		found=1; \
 	done; \
 	if [ "$$found" -eq 0 ]; then echo "No apps found in user/apps/"; fi

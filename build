@@ -1,2 +1,3 @@
-make all
+make apps
+make -j4
 cp template.iso /media/sf_VM_Share/stubid_os.iso
