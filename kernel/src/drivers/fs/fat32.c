@@ -1641,6 +1641,148 @@ int fat32_remove_dir(const char *path)
 	return 0;
 }
 
+struct fat32_dir {
+	fat32_volume_t *vol;
+	uint32_t cluster;
+	uint32_t cidx;
+	uint8_t sector;
+	uint16_t off;
+	fat32_lfn_t lfn;
+	uint8_t sec[FAT32_BPS];
+	int sec_loaded;
+	int ended;
+	/* one-entry lookahead for getdents64 buffer-full case */
+	int has_pending;
+	char pending_name[256];
+	uint8_t pending_attr;
+	uint32_t pending_size;
+};
+
+fat32_dir_t *fat32_opendir(const char *path)
+{
+	fat32_volume_t *vol = fat32_active_vol();
+	if (!vol) return NULL;
+
+	const char *comp[FAT32_MAX_PATH_DEPTH];
+	size_t comp_len[FAT32_MAX_PATH_DEPTH];
+	int comp_count = 0;
+	if (!fat32_parse_path(path, comp, comp_len, &comp_count)) return NULL;
+
+	uint32_t dir_cluster = vol->root_cluster;
+	if (comp_count > 0) {
+		fat32_lookup_t res;
+		if (!fat32_resolve_path(vol, comp, comp_len, comp_count, &res)) return NULL;
+		if (!res.found || !(res.entry.attr & ATTR_DIRECTORY)) return NULL;
+		dir_cluster = fat32_entry_cluster(&res.entry);
+		if (dir_cluster < 2) return NULL;
+	}
+
+	fat32_dir_t *d = (fat32_dir_t *)kalloc(sizeof(*d));
+	if (!d) return NULL;
+	fat32_memset(d, 0, sizeof(*d));
+	d->vol = vol;
+	d->cluster = dir_cluster;
+	d->cidx = 0;
+	d->sector = 0;
+	d->off = 0;
+	fat32_lfn_reset(&d->lfn);
+	d->sec_loaded = 0;
+	d->ended = 0;
+	return d;
+}
+
+static int fat32_readdir_next(fat32_dir_t *d, char *name, size_t name_cap, uint8_t *attr, uint32_t *size)
+{
+	if (!d || d->ended) return 0;
+	fat32_volume_t *vol = d->vol;
+
+	while (d->cidx < vol->total_clusters) {
+		if (d->cluster < 2 || d->cluster >= vol->total_clusters + 2) { d->ended = 1; return -1; }
+		if (!d->sec_loaded) {
+			uint64_t lba = fat32_cluster_lba(vol, d->cluster) + d->sector;
+			if (read_sector(vol->dev, lba, d->sec) != 0) { d->ended = 1; return -1; }
+			d->sec_loaded = 1;
+		}
+
+		while (d->off < FAT32_BPS) {
+			const fat32_dir_entry_t *e = (const fat32_dir_entry_t *)(d->sec + d->off);
+			d->off += sizeof(fat32_dir_entry_t);
+
+			if (e->name[0] == 0x00) { d->ended = 1; return 0; }
+			if (e->name[0] == 0xE5) { fat32_lfn_reset(&d->lfn); continue; }
+			if (e->attr == ATTR_LONG_NAME) { fat32_lfn_add(&d->lfn, d->sec + d->off - sizeof(fat32_dir_entry_t)); continue; }
+			if (e->attr & ATTR_VOLUME_ID) { fat32_lfn_reset(&d->lfn); continue; }
+
+			char short_name[13];
+			fat32_short_to_long_name(e, short_name, sizeof(short_name));
+			char long_name[FAT32_BPS];
+			int have_lfn = fat32_lfn_build(&d->lfn, e->name, long_name, sizeof(long_name));
+			fat32_lfn_reset(&d->lfn);
+			const char *nm = have_lfn ? long_name : short_name;
+			if ((nm[0] == '.' && nm[1] == '\0') ||
+			    (nm[0] == '.' && nm[1] == '.' && nm[2] == '\0')) {
+				continue;
+			}
+
+			if (name && name_cap) {
+				size_t n = 0;
+				while (nm[n] && n + 1 < name_cap) { name[n] = nm[n]; n++; }
+				name[n] = '\0';
+			}
+			if (attr) *attr = e->attr;
+			if (size) *size = fat32_read_le32((const uint8_t *)&e->file_size);
+			return 1;
+		}
+
+		d->off = 0;
+		d->sec_loaded = 0;
+		d->sector++;
+		if (d->sector >= vol->spc) {
+			d->sector = 0;
+			uint32_t next = fat32_get_fat_entry(vol, d->cluster);
+			if (next < 2 || next >= FAT_CLUSTER_EOC_MIN) { d->ended = 1; return 0; }
+			d->cluster = next;
+			d->cidx++;
+		}
+	}
+
+	d->ended = 1;
+	return 0;
+}
+
+int fat32_readdir(fat32_dir_t *d, char *name, size_t name_cap, uint8_t *attr, uint32_t *size)
+{
+	if (!d) return -1;
+	if (d->has_pending) {
+		if (name && name_cap) {
+			size_t n = 0;
+			while (d->pending_name[n] && n + 1 < name_cap) { name[n] = d->pending_name[n]; n++; }
+			name[n] = '\0';
+		}
+		if (attr) *attr = d->pending_attr;
+		if (size) *size = d->pending_size;
+		d->has_pending = 0;
+		return 1;
+	}
+	return fat32_readdir_next(d, name, name_cap, attr, size);
+}
+
+void fat32_readdir_unget(fat32_dir_t *d, const char *name, uint8_t attr, uint32_t size)
+{
+	if (!d || d->has_pending) return;
+	size_t n = 0;
+	while (name && name[n] && n + 1 < sizeof(d->pending_name)) { d->pending_name[n] = name[n]; n++; }
+	d->pending_name[n] = '\0';
+	d->pending_attr = attr;
+	d->pending_size = size;
+	d->has_pending = 1;
+}
+
+void fat32_closedir(fat32_dir_t *d)
+{
+	if (d) kfree(d);
+}
+
 int list_dir(const char *path, FILE *out)
 {
 	if (!out) out = stdio_stream;

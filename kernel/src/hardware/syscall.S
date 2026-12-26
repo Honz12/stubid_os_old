@@ -32,7 +32,7 @@ syscall_entry:
 	movq %rsp, %rdi              // arg0 = pointer to saved regs
 	call syscall_dispatch
 
-	// RAX holds return value from dispatcher
+	// syscall_dispatch stores the return value in the saved rax slot.
 	popq %r15
 	popq %r14
 	popq %r13
@@ -45,7 +45,7 @@ syscall_entry:
 	popq %rdx
 	popq %rsi
 	popq %rdi
-	addq $8, %rsp                // skip saved rax slot (return in rax)
+	popq %rax                    // return value for userspace
 	popq %rcx                    // rip
 	popq %r11                    // rflags
 	popq %rsp                    // user rsp

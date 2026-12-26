@@ -183,6 +183,7 @@ size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream) {
 			continue;
 		}
 
+		size_t start = stream->buf_pos;
 		size_t space = stream->buf_size - stream->buf_pos;
 		size_t want = total - done;
 		size_t take = space < want ? space : want;
@@ -192,9 +193,9 @@ size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream) {
 		done += take;
 
 		if (stream->buf_mode == _IOLBF) {
-			/* flush if newline present in buffered range */
+			/* flush only when a newline was written in this call */
 			int has_nl = 0;
-			for (size_t i = 0; i < stream->buf_pos; i++) {
+			for (size_t i = start; i < stream->buf_pos; i++) {
 				if (stream->buf[i] == '\n') { has_nl = 1; break; }
 			}
 			if (has_nl) {

@@ -22,7 +22,8 @@ typedef enum {
 	FD_NONE = 0,
 	FD_CONSOLE_IN,
 	FD_CONSOLE_OUT,
-	FD_FAT32
+	FD_FAT32,
+	FD_FAT32_DIR
 } fd_kind_t;
 
 typedef struct {

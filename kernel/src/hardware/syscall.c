@@ -2,6 +2,7 @@
 #include "gdt.h"
 #include "sched.h"
 #include "fd.h"
+#include "../drivers/fs/fat32.h"
 #include "serial.h"
 #include "../libs/stdio.h"
 #include "../libs/string.h"
@@ -57,6 +58,12 @@ static int64_t sys_write(int fd, const void *buf, size_t count) {
 	return fd_write(p, fd, buf, count);
 }
 
+static int64_t sys_getdents64(int fd, void *dirp, size_t count) {
+	struct process *p = sched_current();
+	if (!p || !p->is_user) return -9;
+	return fd_getdents64(p, fd, dirp, count);
+}
+
 static int64_t sys_open(const char *path, int flags, int mode) {
 	(void)mode;
 	struct process *p = sched_current();
@@ -99,6 +106,64 @@ static int64_t sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t fla
 	return -12; // ENOMEM
 }
 
+static void zero_user(void *p, size_t n) {
+	uint8_t *b = (uint8_t *)p;
+	for (size_t i = 0; i < n; i++) b[i] = 0;
+}
+
+/* Minimal Linux x86_64 struct stat (144 bytes). */
+struct kstat {
+	uint64_t st_dev;
+	uint64_t st_ino;
+	uint64_t st_nlink;
+	uint32_t st_mode;
+	uint32_t st_uid;
+	uint32_t st_gid;
+	uint32_t __pad0;
+	uint64_t st_rdev;
+	int64_t  st_size;
+	int64_t  st_blksize;
+	int64_t  st_blocks;
+	uint64_t st_atime;
+	uint64_t st_atime_nsec;
+	uint64_t st_mtime;
+	uint64_t st_mtime_nsec;
+	uint64_t st_ctime;
+	uint64_t st_ctime_nsec;
+	int64_t  __unused[3];
+};
+
+static int64_t sys_fstat(int fd, struct kstat *st) {
+	if (!st) return -14;
+	zero_user(st, sizeof(*st));
+	struct process *p = sched_current();
+	if (!p || fd < 0 || fd >= PROC_MAX_FDS) return -9;
+	fd_entry_t *e = &p->fds[fd];
+	switch (e->kind) {
+		case FD_CONSOLE_IN:
+		case FD_CONSOLE_OUT:
+			st->st_mode = 0020666;
+			st->st_rdev = 0x0501;
+			st->st_nlink = 1;
+			return 0;
+		case FD_FAT32_DIR:
+			st->st_mode = 0040755;
+			st->st_nlink = 2;
+			return 0;
+		case FD_FAT32:
+			st->st_mode = 0100644;
+			st->st_nlink = 1;
+			return 0;
+		default:
+			return -9;
+	}
+}
+
+static int64_t sys_openat(int dirfd, const char *path, int flags, int mode) {
+	(void)dirfd; /* AT_FDCWD/absolute paths */
+	return sys_open(path, flags, mode);
+}
+
 void syscall_dispatch(struct syscall_regs *r) {
 	int64_t ret = -38; // ENOSYS
 	switch (r->rax) {
@@ -106,13 +171,55 @@ void syscall_dispatch(struct syscall_regs *r) {
 		case 1:   ret = sys_write((int)r->rdi, (const void *)r->rsi, (size_t)r->rdx); break;
 		case 2:   ret = sys_open((const char *)r->rdi, (int)r->rsi, (int)r->rdx); break;
 		case 3:   ret = sys_close((int)r->rdi); break;
+		case 5:   ret = sys_fstat((int)r->rdi, (struct kstat *)r->rsi); break;
 		case 8:   ret = sys_lseek((int)r->rdi, (int64_t)r->rsi, (int)r->rdx); break;
+		case 9:   ret = sys_mmap(r->rdi,r->rsi,r->rdx,r->r10,r->r8,r->r9); break;
 		case 12:  ret = sys_brk(r->rdi); break;
+		case 16:  ret = -25; break; /* ioctl: ENOTTY */
+		case 20:  ret = -38; break; /* writev */
 		case 39:  ret = sys_getpid(); break;
 		case 60:  ret = sys_exit((int)r->rdi); break;
-		case 231: ret = sys_exit((int)r->rdi); break;
+		case 72:  ret = -38; break; /* fcntl */
+		case 79:  { /* getcwd */
+			char *buf = (char *)r->rdi;
+			size_t size = (size_t)r->rsi;
+			if (!buf || size < 2) { ret = -22; break; }
+			buf[0] = '/'; buf[1] = 0;
+			ret = 2;
+			break;
+		}
 		case 158: ret = 0; break; // arch_prctl stub
-		case 9:   ret = sys_mmap(r->rdi,r->rsi,r->rdx,r->r10,r->r8,r->r9); break;
+		case 217: ret = sys_getdents64((int)r->rdi, (void *)r->rsi, (size_t)r->rdx); break;
+		case 231: ret = sys_exit((int)r->rdi); break;
+		case 257: ret = sys_openat((int)r->rdi, (const char *)r->rsi, (int)r->rdx, (int)r->r10); break;
+		case 262: { /* newfstatat */
+			const char *path = (const char *)r->rsi;
+			struct kstat *st = (struct kstat *)r->rdx;
+			(void)r->rdi; (void)r->r10;
+			if (!st) { ret = -14; break; }
+			zero_user(st, sizeof(*st));
+			if (path) {
+				fat32_dir_t *d = fat32_opendir(path);
+				if (d) {
+					fat32_closedir(d);
+					st->st_mode = 0040755;
+					st->st_nlink = 2;
+					ret = 0;
+					break;
+				}
+				FILE *f = fat32_fopen_flags(path, 0, 0);
+				if (f) {
+					st->st_mode = 0100644;
+					st->st_nlink = 1;
+					st->st_size = (int64_t)f->data_size;
+					fat32_fclose(f);
+					ret = 0;
+					break;
+				}
+			}
+			ret = -2; /* ENOENT */
+			break;
+		}
 		default:
 			fprintf(&serial, "syscall: unknown rax=%lu\n", (unsigned long)r->rax);
 			ret = -38;

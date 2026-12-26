@@ -14,9 +14,21 @@ long file_size(FILE *f) {
 }
 
 int main(int argc, char **argv) {
-	printf("CAT: argc=%d, argv=%p\n", argc, argv);
-	for (int i = 0; i < argc; i++) {
-		printf("arg n. %d: \"%s\" at %p\n", i, argv[i], argv[i]);
+	for (int i = 1; i < argc; i++) {
+		FILE *file = fopen(argv[i], "r");
+		long size = file_size(file);
+		if (size >= 0) {
+			char *buffer = malloc(size);
+			fread(buffer, size, 1, file);
+			fwrite(buffer, size, 1, stdout);
+			free(buffer);
+		}
+		else {
+			fclose(file);
+			printf("Failed to open file \"%s\".\n", argv[i]);
+			return 1;
+		}
+		fclose(file);
 	}
 
 	return 0;

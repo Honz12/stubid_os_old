@@ -38,3 +38,11 @@ int fat32_volume_label(struct block_dev *dev, char *out, size_t cap);
 // List entries of a directory ("/" for root). Prints to out, or to the
 // bound stdio stream when out is NULL. Returns 0 on success, 1 on failure.
 int list_dir(const char *path, FILE *out);
+
+typedef struct fat32_dir fat32_dir_t;
+
+fat32_dir_t *fat32_opendir(const char *path);
+// Returns 1 on entry, 0 on end, -1 on error.
+int fat32_readdir(fat32_dir_t *dir, char *name, size_t name_cap, uint8_t *attr, uint32_t *size);
+void fat32_readdir_unget(fat32_dir_t *dir, const char *name, uint8_t attr, uint32_t size);
+void fat32_closedir(fat32_dir_t *dir);

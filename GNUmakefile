@@ -106,6 +106,12 @@ apps:
 	done; \
 	if [ "$$found" -eq 0 ]; then echo "No apps found in user/apps/"; fi
 
+.PHONY: preinstalled
+preinstalled:
+	@mkdir -p preinstalled
+	@rm -fr preinstalled/*
+	make apps
+	cp ./LICENSE preinstalled/LICENSE
 
 .PHONY: run-hdd-uefi
 run-hdd-uefi: edk2-ovmf-bins $(IMAGE_NAME).hdd
