@@ -523,30 +523,6 @@ COMMAND_FN_DEF(ps) {
 static uint64_t spawn_counter = 0;
 
 COMMAND_FN_DEF(spawn) {
-	if (argc == 1) {
-		// Back-compat: spawn demo worker
-		spawn_counter++;
-		char name[PROC_NAME_LEN];
-		memcpy(name, "worker", 6);
-		uint64_t v = spawn_counter;
-		char digits[20];
-		int dn = 0;
-		do {
-			digits[dn++] = (char)('0' + (v % 10));
-			v /= 10;
-		} while (v > 0 && dn < 20);
-		int pos = 6;
-		while (dn > 0 && pos + 1 < PROC_NAME_LEN) name[pos++] = digits[--dn];
-		name[pos] = '\0';
-		uint64_t pid = sched_create(name, &demo_worker, (void *)(uintptr_t)spawn_counter);
-		if (pid == 0) {
-			fputs(stderr, "Failed to spawn process (table full or out of memory).\n");
-			return 1;
-		}
-		fprintf(stdout, "Spawned '%s' (pid %lu).\n", name, (unsigned long)pid);
-		return 0;
-	}
-
 	// spawn <command> [args...]
 	struct parsed_command sub;
 	sub.argc = argc - 1;

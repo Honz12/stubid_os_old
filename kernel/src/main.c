@@ -133,25 +133,6 @@ void print_block_image(
 	}
 }
 
-// Background demo process: runs concurrently with the shell and reports
-// progress over COM1 so terminal input/output stays untouched.
-void demo_worker(void *arg) {
-	(void)arg;
-	uint64_t last = sched_jiffies();
-	for (;;) {
-		struct process *self = sched_current();
-		uint64_t now = sched_jiffies();
-		if (now >= last + 100) {
-			last = now;
-			fprintf(&serial, "[proc %lu:%s] running (jiffies=%lu)\n",
-			        (unsigned long)(self ? self->pid : 0),
-			        self ? self->name : "?",
-			        (unsigned long)now);
-		}
-		sched_maybe_yield();
-	}
-}
-
 // The following will be our kernel's entry point. If renaming kmain() to
 // something else, make sure to change the linker script accordingly.
 void kmain(void) {
@@ -280,8 +261,6 @@ void kmain(void) {
 	// ("shell") and two background processes run alongside it.
 	syscall_init();
 	sched_init();
-	sched_create("worker0", &demo_worker, (void *)0);
-	sched_create("worker1", &demo_worker, (void *)1);
 
 	char last_command_buffer[COMMAND_BUFFER_SIZE];
 

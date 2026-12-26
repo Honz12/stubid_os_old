@@ -85,6 +85,8 @@ APP_LDFLAGS := -static -nostdlib
 .PHONY: apps
 apps:
 	@mkdir -p preinstalled
+	@mkdir -p preinstalled/bin/
+	@rm -fr preinstalled/bin/*
 	@found=0; for d in user/apps/*; do \
 		[ -d "$$d" ] || continue; \
 		name=$$(basename "$$d"); \
@@ -99,7 +101,7 @@ apps:
 		echo "APP  $$name <- $$src"; \
 		crt=""; if [ -f "$$d/main.c" ]; then crt="user/libs/crt0.c"; fi; \
 		libsrc=""; for f in user/libs/*.c; do [ "$$f" = "user/libs/crt0.c" ] && continue; [ -f "$$f" ] && libsrc="$$libsrc $$f"; done; \
-		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$crt $$src $$libsrc -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/$$name || exit 1; \
+		$(APP_CC) $(APP_CFLAGS) -Iuser -Iuser/libs $$crt $$src $$libsrc -Wl,-T,$$ld $(APP_LDFLAGS) -o preinstalled/bin/$$name || exit 1; \
 		found=1; \
 	done; \
 	if [ "$$found" -eq 0 ]; then echo "No apps found in user/apps/"; fi
