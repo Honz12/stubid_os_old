@@ -456,7 +456,7 @@ COMMAND_FN_DEF(fwrite) {
 		fputs(stderr, "Expected two arguments: fwrite <path> <text>\n");
 		return 1;
 	}
-	FILE *f = fat32_fopen(argv[1]);
+	FILE *f = fat32_fopen_flags(argv[1], 1, 1);
 	if (!f) {
 		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
 		return 1;

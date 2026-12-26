@@ -57,7 +57,7 @@ static int install_write_cb(const void *data, size_t len, void *ctx) {
 
 static int install_copy_file(iso9660_t *iso, uint32_t extent, uint32_t size,
                              const char *path, FILE *stdout, FILE *stderr) {
-	FILE *f = fat32_fopen(path);
+	FILE *f = fat32_fopen_flags(path, 1, 1);
 	if (!f) {
 		fprintf(stderr, "Failed to create '%s'.\n", path);
 		return 1;

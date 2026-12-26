@@ -1445,7 +1445,7 @@ FILE *fat32_fopen_flags(const char *path, int create, int truncate)
 
 FILE *fat32_fopen(const char *path)
 {
-	return fat32_fopen_flags(path, 1, 0);
+	return fat32_fopen_flags(path, 0, 0);
 }
 
 void fat32_fclose(FILE *stream)
