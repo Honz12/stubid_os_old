@@ -12,14 +12,24 @@ class FileData:
     ext: str
 
 def analyze_file(path: str):
-    with open(path, "r", encoding="utf-8") as f:
-        cont = f.read()
-        return FileData(
-            line_count=cont.count("\n"),
-            char_count=len(cont),
-            no_whitespace=len(cont.replace("\n", "").replace("\t", "").replace(" ", "")),
-            ext=splitext(path)[-1],
-        )
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            cont = f.read()
+            return FileData(
+                line_count=cont.count("\n"),
+                char_count=len(cont),
+                no_whitespace=len(cont.replace("\n", "").replace("\t", "").replace(" ", "")),
+                ext=splitext(path)[-1],
+            )
+    except:
+        with open(path, "rb") as f:
+            cont = f.read()
+            return FileData(
+                line_count=0,
+                char_count=len(cont),
+                no_whitespace=0,
+                ext=splitext(path)[-1],
+            )
 
 def analyze_dir(path: str):
     files = [join(path, f) for f in listdir(path) if isfile(join(path, f))]

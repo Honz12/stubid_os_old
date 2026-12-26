@@ -94,3 +94,11 @@ void sys_exit_group(int status) {
 long sys_arch_prctl(int code, unsigned long addr) {
     return stubid_syscall2(SYS_arch_prctl, (long)code, (long)addr);
 }
+
+int sys_getdents64(int fd, void *dirp, size_t count) {
+    return (int)stubid_syscall3(SYS_getdents64, (long)fd, (long)dirp, (long)count);
+}
+
+int sys_openat(int dirfd, const char *path, int flags, int mode) {
+    return (int)stubid_syscall6(SYS_openat, (long)dirfd, (long)path, (long)flags, (long)mode, 0, 0);
+}

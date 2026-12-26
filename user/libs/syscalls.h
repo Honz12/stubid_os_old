@@ -28,7 +28,9 @@ typedef long stubid_pid_t;
 #define SYS_getpid     39
 #define SYS_exit       60
 #define SYS_arch_prctl 158
+#define SYS_getdents64 217
 #define SYS_exit_group 231
+#define SYS_openat     257
 
 /* Common errno values returned by current kernel */
 #define STUBID_EBADF   9
@@ -41,13 +43,14 @@ typedef long stubid_pid_t;
 #define STUBID_ENOSYS  38
 
 /* open flags (Linux-compatible) */
-#define O_RDONLY  0x0000
-#define O_WRONLY  0x0001
-#define O_RDWR    0x0002
-#define O_ACCMODE 0x0003
-#define O_CREAT   0x0040
-#define O_TRUNC   0x0200
-#define O_APPEND  0x0400
+#define O_RDONLY    0x0000
+#define O_WRONLY    0x0001
+#define O_RDWR      0x0002
+#define O_ACCMODE   0x0003
+#define O_CREAT     0x0040
+#define O_TRUNC     0x0200
+#define O_APPEND    0x0400
+#define O_DIRECTORY 0x10000
 
 /* lseek whence */
 #define SEEK_SET  0
@@ -73,5 +76,7 @@ stubid_pid_t sys_getpid(void);
 void sys_exit(int status) __attribute__((noreturn));
 void sys_exit_group(int status) __attribute__((noreturn));
 long sys_arch_prctl(int code, unsigned long addr);                   /* stub: returns 0 */
+int sys_getdents64(int fd, void *dirp, size_t count);
+int sys_openat(int dirfd, const char *path, int flags, int mode);
 
 #endif /* STUBID_SYSCALLS_H */
