@@ -210,7 +210,12 @@ void kmain(void) {
 	fputs(&serial, "init_term done\n");
 	term_move(&term, (UVec){ TERM_PADDING, TERM_PADDING });
 
-	stdio_bind_stream(&term);
+	/* Mirror console output (including userspace stdout/stderr via fd_write)
+	 * to COM1 so command output is visible over serial as well as on screen. */
+	FILE console_out;
+	merge_streams(&console_out, &term, &serial);
+	console_out.get = term.get; // merged streams have no get callback; read keys via terminal
+	stdio_bind_stream(&console_out);
 
 	// Minimal interrupt setup: install our own GDT/IDT, remap the PIC so
 	// IRQ 1 lands at vector 0x21 instead of colliding with exception 0x08,
@@ -308,16 +313,13 @@ void kmain(void) {
 	term_clear(&term);
 	term.flush(&term);
 
-	FILE stdout;
-	merge_streams(&stdout, &term, &serial);
-
 	while (1) {
-		fputs(&stdout, "Stubid > ");
+		fputs(stdio_stream, "Stubid > ");
 		char command_buffer[COMMAND_BUFFER_SIZE];
 		shell_like_readln(command_buffer, last_command_buffer, sizeof(command_buffer) / sizeof(char));
 		fputs(&serial, command_buffer);
 		fputc(&serial, '\n');
-		run_command(command_buffer, &stdout, &stdout);
+		run_command(command_buffer, stdio_stream, stdio_stream);
 		if (command_buffer[0] != 0) {
 			//fputs(&serial, "Saving command_buffer...\n");
 			memcpy(last_command_buffer, command_buffer, COMMAND_BUFFER_SIZE);
