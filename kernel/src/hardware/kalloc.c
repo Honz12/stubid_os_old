@@ -20,7 +20,10 @@ static size_t align_up(size_t val, size_t align) {
 }
 
 static void coalesce_forward(struct heap_block *blk) {
-	while (blk && blk->free && blk->next && blk->next->free) {
+	/* Only merge blocks that are contiguous in memory; heap_grow() can append
+	 * regions from physically separate page allocations. */
+	while (blk && blk->free && blk->next && blk->next->free &&
+	       (uint8_t *)blk + sizeof(struct heap_block) + blk->size == (uint8_t *)blk->next) {
 		struct heap_block *nxt = blk->next;
 		blk->size += sizeof(struct heap_block) + nxt->size;
 		blk->next = nxt->next;
@@ -100,7 +103,8 @@ void kfree(void *ptr) {
 	blk->free = true;
 
 	coalesce_forward(blk);
-	if (blk->prev && blk->prev->free) {
+	if (blk->prev && blk->prev->free &&
+	    (uint8_t *)blk->prev + sizeof(struct heap_block) + blk->prev->size == (uint8_t *)blk) {
 		coalesce_forward(blk->prev);
 	}
 	spin_unlock_irq(&heap_lock, flags);

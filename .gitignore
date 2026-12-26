@@ -6,4 +6,4 @@
 *.iso
 *.hdd
 run_files/
-preinstalled/
+preinstalled/bin/

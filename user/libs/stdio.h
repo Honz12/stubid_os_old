@@ -48,7 +48,9 @@ int setvbuf(FILE *stream, char *buf, int mode, size_t size);
 
 int fputc(int c, FILE *stream);
 int fputs(const char *s, FILE *stream);
+int fprintf(FILE *stream, const char *fmt, ...);
 int putchar(int c);
 int puts(const char *s);
+int printf(const char *fmt, ...);
 
 #endif /* STUBID_STDIO_H */
