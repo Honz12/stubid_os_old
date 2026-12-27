@@ -162,3 +162,61 @@ char *strerror(int errnum) {
 		default: return "Unknown error";
 	}
 }
+
+char *strpbrk(const char *s, const char *accept) {
+	for (; *s; s++) {
+		for (const char *a = accept; *a; a++) if (*s == *a) return (char *)s;
+	}
+	return NULL;
+}
+
+size_t strspn(const char *s, const char *accept) {
+	size_t n = 0;
+	for (; s[n]; n++) {
+		int ok = 0;
+		for (const char *a = accept; *a; a++) if (s[n] == *a) { ok = 1; break; }
+		if (!ok) break;
+	}
+	return n;
+}
+
+size_t strcspn(const char *s, const char *reject) {
+	size_t n = 0;
+	for (; s[n]; n++) {
+		for (const char *r = reject; *r; r++) if (s[n] == *r) return n;
+	}
+	return n;
+}
+
+static char *strtok_save = NULL;
+char *strtok(char *str, const char *delim) {
+	if (str) strtok_save = str;
+	if (!strtok_save) return NULL;
+	char *s = strtok_save;
+	while (*s && strchr(delim, *s)) s++;
+	if (!*s) { strtok_save = NULL; return NULL; }
+	char *start = s;
+	while (*s && !strchr(delim, *s)) s++;
+	if (*s) { *s = '\0'; strtok_save = s + 1; }
+	else strtok_save = NULL;
+	return start;
+}
+
+void *mempcpy(void *dest, const void *src, size_t n) {
+	return (char *)memcpy(dest, src, n) + n;
+}
+
+static int c_lower(int c){ return (c>='A'&&c<='Z')?c-('A'-'a'):c; }
+int strcasecmp(const char *s1, const char *s2) {
+	while (*s1 && c_lower((unsigned char)*s1) == c_lower((unsigned char)*s2)) { s1++; s2++; }
+	return c_lower((unsigned char)*s1) - c_lower((unsigned char)*s2);
+}
+int strncasecmp(const char *s1, const char *s2, size_t n) {
+	for (size_t i = 0; i < n; i++) {
+		int a = c_lower((unsigned char)s1[i]);
+		int b = c_lower((unsigned char)s2[i]);
+		if (a != b) return a - b;
+		if (a == 0) return 0;
+	}
+	return 0;
+}

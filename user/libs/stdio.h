@@ -53,4 +53,11 @@ int putchar(int c);
 int puts(const char *s);
 int printf(const char *fmt, ...);
 
+#include <stdarg.h>
+int vfprintf(FILE *stream, const char *fmt, va_list args);
+int vsnprintf(char *buf, size_t size, const char *fmt, va_list args);
+int vsprintf(char *buf, const char *fmt, va_list args);
+int snprintf(char *buf, size_t size, const char *fmt, ...);
+int sprintf(char *buf, const char *fmt, ...);
+
 #endif /* STUBID_STDIO_H */
