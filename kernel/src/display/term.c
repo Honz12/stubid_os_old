@@ -4,12 +4,17 @@
 #include "../hardware/spinlock.h"
 
 #define TERM_TAB_SIZE 4
+#define TERM_ANSI_MAX_PARAMS 8
+
+#define TERM_ATTR_UNDERLINE 0x01
+#define TERM_ATTR_INVERSE   0x02
 
 static spinlock_t term_lock = 0;
 
 struct term_cell {
 	char c;
 	uint8_t color;
+	uint8_t attr;
 };
 
 struct term_data {
@@ -23,12 +28,13 @@ struct term_data {
 
 	uint32_t caret;
 	uint8_t print_color;
+	uint8_t print_attr;
 
 	UVec origin;
 
 	/* minimal ANSI escape parser */
 	uint8_t ansi_state; /* 0=normal,1=esc,2=csi */
-	int ansi_params[4];
+	int ansi_params[TERM_ANSI_MAX_PARAMS];
 	int ansi_param_count;
 	int ansi_private;
 };
@@ -55,6 +61,30 @@ const Color term_colors[16] = {
 
 static void term_flush_internal(struct io_stream *stream);
 
+static void term_draw_cell(struct term_data *term, uint32_t gx, uint32_t gy, struct term_cell *cell) {
+	uint8_t fg_idx = cell->color & 0x0F;
+	uint8_t bg_idx = (cell->color >> 4) & 0x0F;
+	if (cell->attr & TERM_ATTR_INVERSE) {
+		uint8_t tmp = fg_idx;
+		fg_idx = bg_idx;
+		bg_idx = tmp;
+	}
+
+	Color fg = term_colors[fg_idx];
+	Color bg = term_colors[bg_idx];
+	uint32_t x = gx * term->font->char_width + term->origin.x;
+	uint32_t y = gy * term->font->char_height + term->origin.y;
+
+	fb_draw_char(term->fb, term->font, x, y, cell->c, fg, bg);
+
+	if (cell->attr & TERM_ATTR_UNDERLINE) {
+		uint32_t uy = y + term->font->char_height - 1;
+		for (uint32_t ix = 0; ix < term->font->char_width; ix++) {
+			fb_draw_pixel(term->fb, x + ix, uy, fg);
+		}
+	}
+}
+
 static void term_scroll(struct term_data *term) {
 	const uint32_t total_cells = term->width * term->height;
 	const uint32_t last_row_start = total_cells - term->width;
@@ -66,7 +96,7 @@ static void term_scroll(struct term_data *term) {
 	);
 
 	for (uint32_t i = last_row_start; i < total_cells; i++) {
-		term->cbuffer[i] = (struct term_cell){ ' ', term->print_color };
+		term->cbuffer[i] = (struct term_cell){ ' ', term->print_color, 0 };
 	}
 
 	term->caret -= term->width;
@@ -82,17 +112,11 @@ static void term_put_char(char c, struct term_data *term, struct io_stream *stre
 	} else {
 		term->cbuffer[term->caret].c = c;
 		term->cbuffer[term->caret].color = term->print_color;
+		term->cbuffer[term->caret].attr = term->print_attr;
 
 		uint32_t gx = term->caret % term->width;
 		uint32_t gy = term->caret / term->width;
-
-		fb_draw_char(
-			term->fb, term->font,
-			gx * term->font->char_width + term->origin.x,
-			gy * term->font->char_height + term->origin.y,
-			c, term_colors[term->cbuffer[term->caret].color & 0x0F],
-			term_colors[term->cbuffer[term->caret].color >> 4]
-		);
+		term_draw_cell(term, gx, gy, &term->cbuffer[term->caret]);
 
 		term->caret++;
 	}
@@ -110,14 +134,43 @@ static void term_flush_internal(struct io_stream *stream) {
 	for (uint32_t i = 0; i < term->width * term->height; i++) {
 		uint32_t gx = i % term->width;
 		uint32_t gy = i / term->width;
+		term_draw_cell(term, gx, gy, &term->cbuffer[i]);
+	}
+}
 
-		fb_draw_char(
-			term->fb, term->font,
-			gx * term->font->char_width + term->origin.x,
-			gy * term->font->char_height + term->origin.y,
-			term->cbuffer[i].c, term_colors[term->cbuffer[i].color & 0x0F],
-			term_colors[term->cbuffer[i].color >> 4]
-		);
+static void term_apply_sgr(struct term_data *term) {
+	int count = term->ansi_param_count > 0 ? term->ansi_param_count : 1;
+	for (int i = 0; i < count; i++) {
+		int p = term->ansi_params[i];
+		if (p == 0) {
+			term->print_color = 0x07; /* default: light white on black */
+			term->print_attr = 0;
+		} else if (p == 1 || p == 3) {
+			/* bold / italic: ignored */
+		} else if (p == 4) {
+			term->print_attr |= TERM_ATTR_UNDERLINE;
+		} else if (p == 7) {
+			term->print_attr |= TERM_ATTR_INVERSE;
+		} else if (p == 22 || p == 23) {
+			/* normal intensity / not italic: ignored */
+		} else if (p == 24) {
+			term->print_attr &= ~TERM_ATTR_UNDERLINE;
+		} else if (p == 27) {
+			term->print_attr &= ~TERM_ATTR_INVERSE;
+		} else if (p >= 30 && p <= 37) {
+			term->print_color = (term->print_color & 0xF0) | (uint8_t)(p - 30);
+		} else if (p == 39) {
+			term->print_color = (term->print_color & 0xF0) | 0x07;
+		} else if (p >= 40 && p <= 47) {
+			term->print_color = (term->print_color & 0x0F) | (uint8_t)((p - 40) << 4);
+		} else if (p == 49) {
+			term->print_color = (term->print_color & 0x0F) | 0x00;
+		} else if (p >= 90 && p <= 97) {
+			term->print_color = (term->print_color & 0xF0) | (uint8_t)(p - 90 + 8);
+		} else if (p >= 100 && p <= 107) {
+			term->print_color = (term->print_color & 0x0F) | (uint8_t)((p - 100 + 8) << 4);
+		}
+		/* unknown SGR params ignored */
 	}
 }
 
@@ -128,7 +181,7 @@ static void term_ansi_apply(struct term_data *term, struct io_stream *stream, ch
 		case 'J':
 			if (p0 == 2) {
 				for (uint32_t i = 0; i < term->width * term->height; i++)
-					term->cbuffer[i] = (struct term_cell){ ' ', term->print_color };
+					term->cbuffer[i] = (struct term_cell){ ' ', term->print_color, 0 };
 				term->caret = 0;
 				term_flush_internal(stream);
 			}
@@ -150,21 +203,20 @@ static void term_ansi_apply(struct term_data *term, struct io_stream *stream, ch
 			else if (p0 == 2) { from = row_start; to = row_end; }
 			if (to > term->width * term->height) to = term->width * term->height;
 			for (uint32_t i = from; i < to; i++)
-				term->cbuffer[i] = (struct term_cell){ ' ', term->print_color };
+				term->cbuffer[i] = (struct term_cell){ ' ', term->print_color, 0 };
 			/* redraw affected row */
 			for (uint32_t i = row_start; i < row_end && i < term->width * term->height; i++) {
 				uint32_t gx = i % term->width;
 				uint32_t gy = i / term->width;
-				fb_draw_char(term->fb, term->font,
-					gx * term->font->char_width + term->origin.x,
-					gy * term->font->char_height + term->origin.y,
-					term->cbuffer[i].c, term_colors[term->cbuffer[i].color & 0x0F],
-					term_colors[term->cbuffer[i].color >> 4]);
+				term_draw_cell(term, gx, gy, &term->cbuffer[i]);
 			}
 			break;
 		}
-		case 'm': /* SGR - ignore for now */ break;
-		default: break;
+		case 'm':
+			term_apply_sgr(term);
+			break;
+		default:
+			break;
 	}
 }
 
@@ -180,7 +232,7 @@ static void term_put_char_ansi(struct term_data *term, struct io_stream *stream,
 			term->ansi_state = 2;
 			term->ansi_param_count = 0;
 			term->ansi_private = 0;
-			for (int i = 0; i < 4; i++) term->ansi_params[i] = 0;
+			for (int i = 0; i < TERM_ANSI_MAX_PARAMS; i++) term->ansi_params[i] = 0;
 			return;
 		}
 		/* unknown escape, emit literally */
@@ -193,11 +245,14 @@ static void term_put_char_ansi(struct term_data *term, struct io_stream *stream,
 	if (c >= '0' && c <= '9') {
 		if (term->ansi_param_count == 0) term->ansi_param_count = 1;
 		int idx = term->ansi_param_count - 1;
-		term->ansi_params[idx] = term->ansi_params[idx] * 10 + (c - '0');
+		if (idx < TERM_ANSI_MAX_PARAMS) {
+			term->ansi_params[idx] = term->ansi_params[idx] * 10 + (c - '0');
+		}
 		return;
 	}
 	if (c == ';') {
-		if (term->ansi_param_count < 4) term->ansi_param_count++;
+		if (term->ansi_param_count == 0) term->ansi_param_count = 1; /* empty first param => 0 */
+		if (term->ansi_param_count < TERM_ANSI_MAX_PARAMS) term->ansi_param_count++;
 		return;
 	}
 	/* final byte */
@@ -230,7 +285,7 @@ static void term_send(void *data, size_t size, struct io_stream *stream) {
 			case 0x00: // clear
 				{
 					for (int i = 0; i < term->width * term->height; i++) {
-						term->cbuffer[i] = (struct term_cell){ ' ', term->print_color };
+						term->cbuffer[i] = (struct term_cell){ ' ', term->print_color, 0 };
 					}
 					term->caret = 0;
 				}
@@ -299,11 +354,12 @@ void init_term(
 	termd->font = font;
 
 	for (int i = 0; i < termd->width * termd->height; i++) {
-		termd->cbuffer[i] = (struct term_cell){ ' ', 0 };
+		termd->cbuffer[i] = (struct term_cell){ ' ', 0x07, 0 };
 	}
 
 	termd->caret = 0;
 	termd->print_color = 0x07;
+	termd->print_attr = 0;
 	termd->ansi_state = 0;
 	termd->ansi_param_count = 0;
 	termd->ansi_private = 0;

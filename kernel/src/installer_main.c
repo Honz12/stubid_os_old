@@ -106,8 +106,6 @@ void installer_main(void) {
 
 	printf("Stubid OS Installer\n");
 	printf("===================\n\n");
-	printf("This ISO boots the installer (not the installed OS).\n");
-	printf("Customize this flow in kernel/src/installer_main.c.\n\n");
 
 	/* Default: install to first writable ATA/AHCI ATA disk (usually disk0). */
 	struct block_dev *target = block_get_disk("disk0");
@@ -120,7 +118,24 @@ void installer_main(void) {
 	}
 
 	printf("Target disk: %s\n", target->name);
-	int rc = install_os(stdio_stream, stdio_stream, target);
+
+	char fat_label[9];
+	while (1) {
+		puts("Enter your FAT label, max 8 characters, uppercase: ");
+		readln(fat_label, sizeof(fat_label));
+
+		// Pad with spaces
+		int i = 0;
+		while (fat_label[i]) { i++; } // get to '\0'
+		while (i < sizeof(fat_label) - 1) { fat_label[i] = ' '; i++; }
+		fat_label[i] = 0;
+
+		printf("Confirm label '%s' [Y/n]: \n", fat_label);
+		char c = getc();
+		if (c == 'Y' || c == 'y') break;
+	}
+
+	int rc = install_os(stdio_stream, stdio_stream, target, fat_label);
 	if (rc == 0) {
 		printf("\nInstallation finished. You can reboot now.\n");
 	} else {

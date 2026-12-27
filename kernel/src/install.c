@@ -218,7 +218,7 @@ static int install_limine_bios(struct block_dev *disk, FILE *stdout, FILE *stder
 	return 0;
 }
 
-int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
+int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, const char *fat_label) {
 	struct block_dev *disk = selected_disk;
 	if (!disk || !disk->present ||
 	    (disk->type != BLOCK_DEV_ATA && disk->type != BLOCK_DEV_AHCI_ATA)) {
@@ -295,7 +295,7 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 
 	uint32_t total_sectors = disk->total_sectors ? disk->total_sectors : 0x40000;
 	fprintf(stdout, "Formatting '%s' (%u sectors)...\n", disk->name, total_sectors);
-	int rc = fat32_format_disk(disk, total_sectors, "STUBIDOS");
+	int rc = fat32_format_disk(disk, total_sectors, fat_label);
 	if (rc != 0) {
 		fprintf(stderr, "Format failed (%d).\n", rc);
 		return 1;
