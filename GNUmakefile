@@ -173,14 +173,19 @@ PREINSTALLED_FILES := $(shell find preinstalled -type f 2>/dev/null | sed 's/ /\
 $(IMAGE_NAME).iso: limine-binary/limine kernel $(PREINSTALLED_FILES)
 	rm -rf iso_root
 	mkdir -p iso_root/boot
-	cp kernel/bin/kernel iso_root/boot/
+	cp kernel/bin/installer iso_root/boot/installer
 	mkdir -p iso_root/boot/limine
 	cp limine.conf limine-binary/limine-bios.sys limine-binary/limine-bios-cd.bin limine-binary/limine-uefi-cd.bin iso_root/boot/limine/
 	mkdir -p iso_root/EFI/BOOT
 	cp limine-binary/BOOTX64.EFI iso_root/EFI/BOOT/
 	cp limine-binary/BOOTIA32.EFI iso_root/EFI/BOOT/
-	mkdir -p preinstalled iso_root/preinstalled
-	cp -a preinstalled/. iso_root/preinstalled/
+	# Payload installed onto the target disk by the installer.
+	mkdir -p iso_root/payload/boot/limine
+	cp kernel/bin/kernel iso_root/payload/boot/kernel
+	cp limine.disk.conf iso_root/payload/limine.conf
+	cp limine-binary/limine-bios.sys iso_root/payload/boot/limine/limine-bios.sys
+	mkdir -p preinstalled iso_root/payload/preinstalled
+	cp -a preinstalled/. iso_root/payload/preinstalled/
 	xorriso -as mkisofs -R -r -J -b boot/limine/limine-bios-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
 		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
@@ -197,7 +202,8 @@ $(IMAGE_NAME).hdd: limine-binary/limine kernel
 	mformat -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) -T $(HDD_PART_SECTORS) -h $(HDD_HEADS) -s $(HDD_SECTORS_PER_TRACK) ::
 	mmd -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) ::/EFI ::/EFI/BOOT ::/boot ::/boot/limine
 	mcopy -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) kernel/bin/kernel ::/boot
-	mcopy -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) limine.conf limine-binary/limine-bios.sys ::/boot/limine
+	mcopy -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) limine.disk.conf ::/boot/limine/limine.conf
+	mcopy -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) limine-binary/limine-bios.sys ::/boot/limine
 	mcopy -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) limine-binary/BOOTX64.EFI ::/EFI/BOOT
 	mcopy -i $(IMAGE_NAME).hdd@@$(HDD_PART_OFFSET) limine-binary/BOOTIA32.EFI ::/EFI/BOOT
 

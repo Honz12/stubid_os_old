@@ -5,7 +5,6 @@
 #include "hardware/sched.h"
 #include "display/term.h"
 #include "drivers/fs/fat32.h"
-#include "install.h"
 #include "exec/elf.h"
 
 typedef int (*command_fn)(
@@ -626,15 +625,6 @@ COMMAND_FN_DEF(echo) {
 	return 0;
 }
 
-COMMAND_FN_DEF(install) {
-	if (argc != 1) {
-		fputs(stderr, "Expected no arguments: install\n");
-		return 1;
-	}
-
-	return install_os(stdout, stderr, selected_disk);
-}
-
 int add_command(char *iden, command_fn entry_point, struct command_map *cmap) {
 	fprintf(shell_log, "ADD_COMMAND(\"%s\", %p, %p)\n", iden, entry_point, cmap);
 	if (find_command_fn(iden, cmap) != NULL) {
@@ -672,7 +662,6 @@ int init_shell(uint32_t max_command_count) {
 	add_command("dlist", &cmd_dlist, &command_map);
 	add_command("dread", &cmd_dread, &command_map);
 	add_command("dformat", &cmd_dformat, &command_map);
-	add_command("install", &cmd_install, &command_map);
 	add_command("ls", &cmd_ls, &command_map);
 	add_command("fcat", &cmd_fcat, &command_map);
 	add_command("fwrite", &cmd_fwrite, &command_map);

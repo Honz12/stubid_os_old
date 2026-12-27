@@ -249,11 +249,29 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 		return 1;
 	}
 
-	struct install_find_ctx find = { "preinstalled", 1, 0, 0, 0 };
+	/* Locate payload on the installer ISO (preferred layout: /payload/...).
+	 * Fallbacks keep compatibility with the old layout. */
+	struct install_find_ctx payload = { "payload", 1, 0, 0, 0 };
 	iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
-	                 install_find_cb, &find);
-	if (!find.found) {
-		fputs(stderr, "No /preinstalled directory found on the ISO.\n");
+	                 install_find_cb, &payload);
+
+	uint32_t payload_extent = iso_fs.root_extent;
+	uint32_t payload_size = iso_fs.root_size;
+	const char *payload_name = "/";
+
+	struct install_find_ctx pre = { "preinstalled", 1, 0, 0, 0 };
+	if (payload.found) {
+		payload_extent = payload.extent;
+		payload_size = payload.size;
+		payload_name = "/payload";
+		iso9660_read_dir(&iso_fs, payload.extent, payload.size,
+		                 install_find_cb, &pre);
+	} else {
+		iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
+		                 install_find_cb, &pre);
+	}
+	if (!pre.found) {
+		fprintf(stderr, "No %s/preinstalled directory found on the ISO.\n", payload_name);
 		return 1;
 	}
 
@@ -287,41 +305,86 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 		return 1;
 	}
 
-	fputs(stdout, "Installing /preinstalled -> /\n");
-	if (install_copy_dir(&iso_fs, find.extent, find.size, "", 0,
+	fprintf(stdout, "Installing %s/preinstalled -> /\n", payload_name);
+	if (install_copy_dir(&iso_fs, pre.extent, pre.size, "", 0,
 	                     stdout, stderr) != 0) {
 		fputs(stderr, "Install failed.\n");
 		return 1;
 	}
 
-	/* Copy boot payload from ISO so the disk can boot. */
+	/* Install OS kernel payload (not the installer binary). */
 	struct install_find_ctx boot = { "boot", 1, 0, 0, 0 };
-	iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
-	                 install_find_cb, &boot);
+	iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &boot);
 	if (boot.found && boot.is_dir) {
 		if (fat32_mkdir("/boot") != 0) {
 			fprintf(stderr, "Failed to create '/boot'.\n");
 			return 1;
 		}
-		fputs(stdout, "Installing /boot -> /boot\n");
+		fprintf(stdout, "Installing %s/boot -> /boot\n", payload_name);
 		if (install_copy_dir(&iso_fs, boot.extent, boot.size, "/boot", 0,
 		                     stdout, stderr) != 0) {
 			fputs(stderr, "Install failed (boot files).\n");
 			return 1;
 		}
 	} else {
-		fputs(stderr, "Warning: no /boot directory found on ISO.\n");
+		/* Backward-compatible fallback: copy a single kernel file. */
+		struct install_find_ctx kern = { "kernel", 0, 0, 0, 0 };
+		iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &kern);
+		if (kern.found && !kern.is_dir) {
+			(void)fat32_mkdir("/boot");
+			if (install_copy_file(&iso_fs, kern.extent, kern.size, "/boot/kernel", stdout, stderr) != 0) {
+				fputs(stderr, "Install failed (kernel).\n");
+				return 1;
+			}
+		} else {
+			fputs(stderr, "Warning: no boot payload found on ISO.\n");
+		}
 	}
 
-	/* Copy limine.conf to common locations if present at ISO root. */
+	/* Install disk-mode limine.conf (points to /boot/kernel). */
 	struct install_find_ctx lcfg = { "limine.conf", 0, 0, 0, 0 };
-	iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
-	                 install_find_cb, &lcfg);
+	iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &lcfg);
+	if (!lcfg.found || lcfg.is_dir) {
+		/* Fallback: ISO root limine.conf */
+		struct install_find_ctx lcfg2 = { "limine.conf", 0, 0, 0, 0 };
+		iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size, install_find_cb, &lcfg2);
+		lcfg = lcfg2;
+	}
+	(void)fat32_mkdir("/boot");
+	(void)fat32_mkdir("/boot/limine");
 	if (lcfg.found && !lcfg.is_dir) {
-		(void)fat32_mkdir("/boot");
-		(void)fat32_mkdir("/boot/limine");
 		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/boot/limine/limine.conf", stdout, stderr);
 		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/limine.conf", stdout, stderr);
+	} else {
+		fputs(stderr, "Warning: no limine.conf payload found; installed system may not boot.\n");
+	}
+
+	/* Install limine-bios.sys (required for BIOS boot stage 3). */
+	struct install_find_ctx lbios = { "limine-bios.sys", 0, 0, 0, 0 };
+	/* Prefer payload/boot/limine/limine-bios.sys */
+	if (boot.found && boot.is_dir) {
+		struct install_find_ctx bl = { "limine", 1, 0, 0, 0 };
+		iso9660_read_dir(&iso_fs, boot.extent, boot.size, install_find_cb, &bl);
+		if (bl.found && bl.is_dir) {
+			iso9660_read_dir(&iso_fs, bl.extent, bl.size, install_find_cb, &lbios);
+		}
+	}
+	if (!lbios.found || lbios.is_dir) {
+		/* Fallback: ISO root /boot/limine (installer boot files) */
+		struct install_find_ctx iboot = { "boot", 1, 0, 0, 0 };
+		iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size, install_find_cb, &iboot);
+		if (iboot.found && iboot.is_dir) {
+			struct install_find_ctx il = { "limine", 1, 0, 0, 0 };
+			iso9660_read_dir(&iso_fs, iboot.extent, iboot.size, install_find_cb, &il);
+			if (il.found && il.is_dir) {
+				iso9660_read_dir(&iso_fs, il.extent, il.size, install_find_cb, &lbios);
+			}
+		}
+	}
+	if (lbios.found && !lbios.is_dir) {
+		install_copy_file(&iso_fs, lbios.extent, lbios.size, "/boot/limine/limine-bios.sys", stdout, stderr);
+	} else {
+		fputs(stderr, "Warning: limine-bios.sys not found; installed system may fail BIOS boot.\n");
 	}
 
 	if (install_limine_bios(disk, stdout, stderr) != 0) {

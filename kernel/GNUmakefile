@@ -54,6 +54,10 @@ LDFLAGS :=
 # default one.
 override GOALS := $(if $(filter default,$(origin MAKECMDGOALS)),$(MAKECMDGOALS),all)
 
+# Installer binary name.
+override INSTALLER_OUTPUT := installer
+override COMMA := ,
+
 # The goals other than cleaning and uninstalling, which need neither the
 # dependencies nor a toolchain.
 override BUILD_GOALS := $(filter-out clean distclean uninstall,$(GOALS))
@@ -166,9 +170,13 @@ override NASMFILES := $(filter %.asm,$(SRCFILES))
 override OBJ := $(addprefix obj/,$(CFILES:.c=.c.o) $(ASFILES:.S=.S.o) $(NASMFILES:.asm=.asm.o))
 override HEADER_DEPS := $(addprefix obj/,$(CFILES:.c=.c.d) $(ASFILES:.S=.S.d) $(NASMFILES:.asm=.asm.d))
 
+# Split objects: OS kernel excludes installer entry/install; installer excludes OS entry/shell.
+override OS_OBJ := $(filter-out obj/src/installer_main.c.o obj/src/install.c.o,$(OBJ))
+override INSTALLER_OBJ := $(filter-out obj/src/main.c.o obj/src/shell.c.o,$(OBJ))
+
 # Default target. This must come first, before header dependencies.
 .PHONY: all
-all: bin/$(OUTPUT)
+all: bin/$(OUTPUT) bin/$(INSTALLER_OUTPUT)
 
 # Include header dependencies.
 -include $(HEADER_DEPS)
@@ -180,10 +188,16 @@ ifneq ($(BUILD_GOALS),)
     include gmake-toolchain-helper/records.mk
 endif
 
-# Link rules for the final executable.
-bin/$(OUTPUT): GNUmakefile obj/CC obj/CFLAGS obj/LDFLAGS obj/OBJ linker-scripts/x86_64.lds $(OBJ)
+# Link rule for the OS kernel.
+bin/$(OUTPUT): GNUmakefile obj/CC obj/CFLAGS obj/LDFLAGS obj/OBJ linker-scripts/x86_64.lds $(OS_OBJ)
 	mkdir -p "$(dir $@)"
-	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJ) -o $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $(OS_OBJ) -o $@
+
+# Link rule for the installer (separate entry point, shares common kernel code).
+override INSTALLER_LDFLAGS := $(filter-out -Wl$(COMMA)-T$(COMMA)linker-scripts/x86_64.lds,$(LDFLAGS)) -Wl,-T,linker-scripts/x86_64-installer.lds
+bin/$(INSTALLER_OUTPUT): GNUmakefile obj/CC obj/CFLAGS obj/LDFLAGS obj/OBJ linker-scripts/x86_64-installer.lds $(INSTALLER_OBJ)
+	mkdir -p "$(dir $@)"
+	$(CC) $(CFLAGS) $(INSTALLER_LDFLAGS) $(INSTALLER_OBJ) -o $@
 
 # The compiler may emit calls to the memory functions and the compiler
 # runtime that LTO does not account for, so never build those with LTO.
