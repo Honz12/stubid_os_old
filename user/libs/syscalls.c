@@ -57,6 +57,10 @@ void *sys_mmap(void *addr, size_t len, int prot, int flags, int fd, long off) {
 }
 long sys_brk(void *addr) { return stubid_syscall1(SYS_brk, (long)addr); }
 stubid_pid_t sys_getpid(void) { return (stubid_pid_t)stubid_syscall0(SYS_getpid); }
+int sys_nanosleep(const void *req, void *rem) { return (int)stubid_syscall2(SYS_nanosleep, (long)req, (long)rem); }
+int sys_gettimeofday(void *tv, void *tz) { return (int)stubid_syscall2(SYS_gettimeofday, (long)tv, (long)tz); }
+long sys_time(long *t) { return stubid_syscall1(SYS_time, (long)t); }
+int sys_clock_gettime(int clk, void *ts) { return (int)stubid_syscall2(SYS_clock_gettime, (long)clk, (long)ts); }
 void sys_exit(int status) { (void)stubid_syscall1(SYS_exit, (long)status); for (;;) __asm__ volatile ("hlt"); }
 void sys_exit_group(int status) { (void)stubid_syscall1(SYS_exit_group, (long)status); for (;;) __asm__ volatile ("hlt"); }
 long sys_arch_prctl(int code, unsigned long addr) { return stubid_syscall2(SYS_arch_prctl, (long)code, (long)addr); }

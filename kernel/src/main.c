@@ -16,6 +16,7 @@
 #include "hardware/serial.h"
 #include "hardware/page_alloc.h"
 #include "hardware/sched.h"
+#include "hardware/time.h"
 #include "hardware/syscall.h"
 #include "hardware/block.h"
 #include "fonts/jbr_12_font.h"
@@ -285,6 +286,7 @@ void kmain(void) {
 	// ("shell") and two background processes run alongside it.
 	syscall_init();
 	sched_init();
+	time_init();
 	usb_keyboard_init();
 	mouse_init(screen);
 

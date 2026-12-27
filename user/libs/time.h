@@ -7,6 +7,10 @@
 typedef long time_t;
 typedef long clock_t;
 
+#define CLOCKS_PER_SEC 100
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 1
+
 struct tm {
     int tm_sec;
     int tm_min;
@@ -19,7 +23,25 @@ struct tm {
     int tm_isdst;
 };
 
-static inline time_t time(time_t *t){ if(t) *t = 0; return 0; }
-static inline clock_t clock(void){ return 0; }
+struct timespec {
+    long tv_sec;
+    long tv_nsec;
+};
+
+struct timeval {
+    long tv_sec;
+    long tv_usec;
+};
+
+time_t time(time_t *tloc);
+clock_t clock(void);
+double difftime(time_t time1, time_t time0);
+time_t mktime(struct tm *tm);
+struct tm *gmtime(const time_t *timer);
+struct tm *localtime(const time_t *timer);
+char *asctime(const struct tm *tm);
+char *ctime(const time_t *timer);
+size_t strftime(char *s, size_t max, const char *format, const struct tm *tm);
+int nanosleep(const struct timespec *req, struct timespec *rem);
 
 #endif

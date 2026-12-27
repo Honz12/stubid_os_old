@@ -32,8 +32,12 @@ typedef long long stubid_off_t;
 #define SYS_ioctl       16
 #define SYS_dup         32
 #define SYS_dup2        33
+#define SYS_nanosleep   35
 #define SYS_getpid      39
 #define SYS_exit        60
+#define SYS_gettimeofday 96
+#define SYS_time        201
+#define SYS_clock_gettime 228
 #define SYS_fcntl       72
 #define SYS_getcwd      79
 #define SYS_chdir       80
@@ -157,6 +161,10 @@ int sys_openat(int dirfd, const char *path, int flags, int mode);
 void *sys_mmap(void *addr, size_t len, int prot, int flags, int fd, long off); /* stub: -ENOMEM */
 long sys_brk(void *addr);                                            /* stub: returns 0 */
 stubid_pid_t sys_getpid(void);
+int sys_nanosleep(const void *req, void *rem);
+int sys_gettimeofday(void *tv, void *tz);
+long sys_time(long *t);
+int sys_clock_gettime(int clk, void *ts);
 void sys_exit(int status) __attribute__((noreturn));
 void sys_exit_group(int status) __attribute__((noreturn));
 long sys_arch_prctl(int code, unsigned long addr);

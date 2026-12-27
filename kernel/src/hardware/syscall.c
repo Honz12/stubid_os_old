@@ -2,6 +2,7 @@
 #include "gdt.h"
 #include "sched.h"
 #include "fd.h"
+#include "time.h"
 #include "../drivers/fs/fat32.h"
 #include "serial.h"
 #include "../libs/stdio.h"
@@ -89,6 +90,7 @@ void syscall_dispatch(struct syscall_regs *r) {
 		case 21:  /* access */    { struct { uint64_t _b[18]; } tmp; int64_t r0 = fd_stat_path(p, (const char *)r->rdi, &tmp, sizeof(tmp)); ret = (r0 == 0) ? 0 : r0; break; }
 		case 32:  /* dup */         ret = fd_dup(p, (int)r->rdi); break;
 		case 33:  /* dup2 */        ret = fd_dup2(p, (int)r->rdi, (int)r->rsi); break;
+		case 35:  /* nanosleep */   ret = 0; break; /* stub */
 		case 39:  /* getpid */      ret = sys_getpid(); break;
 		case 60:  /* exit */        ret = sys_exit((int)r->rdi); break;
 		case 72:  /* fcntl */       ret = fd_fcntl(p, (int)r->rdi, (int)r->rsi, (long)r->rdx); break;
@@ -99,8 +101,25 @@ void syscall_dispatch(struct syscall_regs *r) {
 		case 84:  /* rmdir */       ret = fd_rmdir(p, (const char *)r->rdi); break;
 		case 87:  /* unlink */      ret = fd_unlink(p, (const char *)r->rdi); break;
 		case 89:  /* readlink */    ret = -EINVAL; break; /* no symlinks */
+		case 96:  /* gettimeofday */ {
+			struct k_timeval tv; time_gettimeofday(&tv);
+			if (r->rdi) { struct k_timeval *u = (struct k_timeval *)r->rdi; *u = tv; }
+			ret = 0; break;
+		}
 		case 158: /* arch_prctl */  ret = 0; break;
+		case 201: /* time */ {
+			int64_t t = time_now_seconds();
+			if (r->rdi) { *(int64_t *)r->rdi = t; }
+			ret = t; break;
+		}
 		case 217: /* getdents64 */  ret = fd_getdents64(p, (int)r->rdi, (void *)r->rsi, (size_t)r->rdx); break;
+		case 228: /* clock_gettime */ {
+			struct k_timespec ts;
+			int clk = (int)r->rdi;
+			if (clk == 1) time_clock_gettime_monotonic(&ts); else time_clock_gettime_realtime(&ts);
+			if (r->rsi) { struct k_timespec *u = (struct k_timespec *)r->rsi; *u = ts; }
+			ret = 0; break;
+		}
 		case 231: /* exit_group */  ret = sys_exit((int)r->rdi); break;
 		case 257: /* openat */      ret = fd_openat(p, (int)r->rdi, (const char *)r->rsi, (int)r->rdx); break;
 		case 262: /* newfstatat */  ret = fd_statat(p, (int)r->rdi, (const char *)r->rsi, (void *)r->rdx, 144, (int)r->r10); break;

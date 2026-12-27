@@ -21,4 +21,10 @@ volatile struct limine_hhdm_request hhdm_req = {
 	.revision = 0
 };
 
+__attribute__((used, section(".limine_requests")))
+volatile struct limine_date_at_boot_request date_at_boot_req = {
+	.id = LIMINE_DATE_AT_BOOT_REQUEST_ID,
+	.revision = 0
+};
+
 
