@@ -65,3 +65,6 @@ enum {
 void ps2_keyboard_irq_handler(void);
 bool keyboard_pop(int *out);
 int keyboard_getc(void);
+void keyboard_push(int value);
+void usb_keyboard_poll(void);
+void usb_keyboard_init(void);

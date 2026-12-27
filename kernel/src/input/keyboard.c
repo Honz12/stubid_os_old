@@ -54,7 +54,7 @@ static const int shifted[128] = {
 	[0x52] = KEY_KP_0, [0x53] = KEY_KP_DOT, [0x37] = KEY_KP_STAR
 };
 
-static void key_push(int value) {
+static void key_push_internal(int value) {
 	if (value == 0) return;
 
 	uint32_t next = (key_head + 1u) % KEY_RING_SIZE;
@@ -64,6 +64,9 @@ static void key_push(int value) {
 	key_head = next;
 }
 
+void keyboard_push(int value) { key_push_internal(value); }
+
+
 bool keyboard_pop(int *out) {
 	if (!out || key_tail == key_head) return false;
 
@@ -72,9 +75,13 @@ bool keyboard_pop(int *out) {
 	return true;
 }
 
+__attribute__((weak)) void usb_keyboard_poll(void) {}
+
 int keyboard_getc(void) {
 	int c;
 	while (!keyboard_pop(&c)) {
+		usb_keyboard_poll();
+		if (keyboard_pop(&c)) break;
 		sched_maybe_yield();
 		__asm__ volatile("hlt" ::: "memory");
 	}
@@ -155,21 +162,21 @@ void ps2_keyboard_irq_handler(void) {
 	if (was_extended) {
 		if (code == 0x1D) {
 			ctrl_down = !released;
-			key_push(KEY_RIGHT_CTRL);
+			key_push_internal(KEY_RIGHT_CTRL);
 		} else if (!released) {
 			int key = map_extended(code);
 			if (key == 0) {
 				int ch = shift_down ? shifted[code] : unshifted[code];
 				if (ch) key = ch;
 			}
-			if (key) key_push(key);
+			if (key) key_push_internal(key);
 		}
 	} else if (code == 0x2A || code == 0x36) {
 		shift_down = !released;
-		key_push(code == 0x2A ? KEY_LEFT_SHIFT : KEY_RIGHT_SHIFT);
+		key_push_internal(code == 0x2A ? KEY_LEFT_SHIFT : KEY_RIGHT_SHIFT);
 	} else if (code == 0x1D) {
 		ctrl_down = !released;
-		key_push(KEY_LEFT_CTRL);
+		key_push_internal(KEY_LEFT_CTRL);
 	} else {
 		int ch = shift_down ? shifted[code] : unshifted[code];
 		if (ch) {
@@ -177,14 +184,14 @@ void ps2_keyboard_irq_handler(void) {
 				if (ctrl_down && (ch == 'c' || ch == 'C')) {
 					extern void sched_request_kill_fg(void);
 					sched_request_kill_fg();
-					key_push(3); // ETX / Ctrl-C
+					key_push_internal(3); // ETX / Ctrl-C
 				} else {
-					key_push(ch);
+					key_push_internal(ch);
 				}
 			}
 		} else {
 			int key = map_non_char(code);
-			if (key && !released) key_push(key);
+			if (key && !released) key_push_internal(key);
 		}
 	}
 

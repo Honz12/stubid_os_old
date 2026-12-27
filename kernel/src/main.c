@@ -6,6 +6,7 @@
 #include "display/term.h"
 #include "libs/stdio.h"
 #include "input/keyboard.h"
+#include "hardware/usb_kbd.h"
 #include "hardware/apic.h"
 #include "hardware/gdt.h"
 #include "hardware/idt.h"
@@ -266,6 +267,7 @@ void kmain(void) {
 	// ("shell") and two background processes run alongside it.
 	syscall_init();
 	sched_init();
+	usb_keyboard_init();
 
 	char last_command_buffer[COMMAND_BUFFER_SIZE];
 

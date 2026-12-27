@@ -13,3 +13,4 @@ void pci_config_write32(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset,
 // 0x0102). Writes up to max (bus, slot, func) triples to the output arrays
 // and returns how many were found. Empty slots are skipped.
 int pci_scan_ahci(uint8_t *bus_out, uint8_t *slot_out, uint8_t *func_out, int max);
+int pci_scan_usb_uhci(uint8_t *bus_out, uint8_t *slot_out, uint8_t *func_out, int max);
