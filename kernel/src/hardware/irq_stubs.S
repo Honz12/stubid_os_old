@@ -72,6 +72,33 @@ irq0_timer_stub:
 	iretq
 	.size irq0_timer_stub, . - irq0_timer_stub
 
+	.globl irq12_mouse_stub
+	.type irq12_mouse_stub, %function
+irq12_mouse_stub:
+	pushq %rax
+	pushq %rcx
+	pushq %rdx
+	pushq %rsi
+	pushq %rdi
+	pushq %r8
+	pushq %r9
+	pushq %r10
+	pushq %r11
+
+	call mouse_irq_handler
+
+	popq %r11
+	popq %r10
+	popq %r9
+	popq %r8
+	popq %rdi
+	popq %rsi
+	popq %rdx
+	popq %rcx
+	popq %rax
+	iretq
+	.size irq12_mouse_stub, . - irq12_mouse_stub
+
 	.globl sched_context_switch
 	.type sched_context_switch, %function
 sched_context_switch:

@@ -12,8 +12,8 @@
 #define PIC1_CASCADE   0x04  // Slave is connected to master IRQ 2.
 #define PIC2_CASCADE   0x02  // Slave's cascade identity is 2.
 #define PIC_8086_MODE  0x01
-#define PIC1_MASK      0xFC  // Unmask IRQ 0 (PIT timer) and IRQ 1 (keyboard).
-#define PIC2_MASK      0xFF  // Mask every slave IRQ.
+#define PIC1_MASK      0xF8  // Unmask IRQ 0 (timer), IRQ 1 (keyboard), IRQ 2 (cascade).
+#define PIC2_MASK      0xEF  // Unmask IRQ 12 (mouse) on slave; mask others.
 #define PIC_EOI        0x20
 
 void pic_remap(void) {

@@ -136,6 +136,16 @@ static int map_extended(uint8_t code) {
 }
 
 void ps2_keyboard_irq_handler(void) {
+	uint8_t status = inb(0x64);
+	if (!(status & 0x01)) {
+		pic_send_eoi(KEYBOARD_IRQ);
+		return;
+	}
+	if (status & 0x20) {
+		/* AUX (mouse) data pending; leave it for IRQ12 handler. */
+		pic_send_eoi(KEYBOARD_IRQ);
+		return;
+	}
 	uint8_t scancode = inb(PS2_DATA_PORT);
 
 	// Drop multi-byte sequences we don't decode yet.

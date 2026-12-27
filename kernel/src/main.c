@@ -7,6 +7,7 @@
 #include "libs/stdio.h"
 #include "input/keyboard.h"
 #include "hardware/usb_kbd.h"
+#include "hardware/mouse.h"
 #include "hardware/apic.h"
 #include "hardware/gdt.h"
 #include "hardware/idt.h"
@@ -230,6 +231,7 @@ void kmain(void) {
 	}
 	idt_set_gate(0x20, (uint64_t)irq0_timer_stub, 0x08, 0x8E);
 	idt_set_gate(0x21, (uint64_t)irq1_keyboard_stub, 0x08, 0x8E);
+	idt_set_gate(0x2C, (uint64_t)irq12_mouse_stub, 0x08, 0x8E);
 	fputs(&serial, "loading IDT\n");
 	idt_load();
 	fputs(&serial, "IDT loaded\n");
@@ -268,6 +270,7 @@ void kmain(void) {
 	syscall_init();
 	sched_init();
 	usb_keyboard_init();
+	mouse_init(screen);
 
 	char last_command_buffer[COMMAND_BUFFER_SIZE];
 

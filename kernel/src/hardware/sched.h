@@ -7,6 +7,7 @@
 #define PROC_NAME_LEN 16
 #define PROC_STACK_SIZE (32 * 1024)
 #define PROC_MAX_FDS 16
+#define PROC_CWD_LEN 256
 
 typedef enum {
 	PROC_UNUSED = 0,
@@ -30,7 +31,7 @@ typedef struct {
 	fd_kind_t kind;
 	int flags;
 	uint32_t refcount;
-	void *obj; /* kernel FILE* for FAT32, NULL for console */
+	void *obj; /* kernel FILE* for FAT32, fat32_dir_t* for dir, NULL for console */
 } fd_entry_t;
 
 struct process {
@@ -55,6 +56,7 @@ struct process {
 	int exit_code;
 	int waited;
 
+	char cwd[PROC_CWD_LEN];
 	fd_entry_t fds[PROC_MAX_FDS];
 };
 
