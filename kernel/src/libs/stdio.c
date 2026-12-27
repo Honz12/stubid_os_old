@@ -333,14 +333,12 @@ size_t fwrite(const void *src, size_t size, size_t count, FILE *stream) {
 	if (!src || !stream || !stream->send || size == 0 || count == 0) return 0;
 	if (size > (size_t)-1 / count) return 0;
 
-	const uint8_t *in = (const uint8_t *)src;
-	for (size_t i = 0; i < count; i++) {
-		uint64_t before = stream->tell ? stream->tell(stream) : 0;
-		stream->send((void *)(in + i * size), size, stream);
-		uint64_t after = stream->tell ? stream->tell(stream) : before + size;
-		if (after < before || after - before < size) return i;
-	}
-	return count;
+	size_t total = size * count;
+	uint64_t before = stream->tell ? stream->tell(stream) : 0;
+	stream->send((void *)src, total, stream);
+	uint64_t after = stream->tell ? stream->tell(stream) : before + total;
+	if (after < before) return 0;
+	return (size_t)(after - before) / size;
 }
 
 int fseek(FILE *stream, int64_t offset, int whence) {

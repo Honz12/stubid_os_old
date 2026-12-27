@@ -3,6 +3,10 @@
 #include "drivers/fs/iso9660.h"
 #include "shell.h"
 #include "libs/stdio.h"
+#include <stdint.h>
+
+/* Limine BIOS bootloader image (stage1+stage2). */
+#include "../../limine-binary/limine-bios-hdd.h"
 
 #define COMMAND_FN_DEF(name) static int cmd_##name(int argc, char **argv, FILE *stdout, FILE *stderr)
 
@@ -36,7 +40,7 @@ static int install_find_cb(const char *name, size_t name_len, int is_dir,
                            uint32_t extent, uint32_t size, void *ctx) {
 	struct install_find_ctx *f = (struct install_find_ctx *)ctx;
 	(void)name_len;
-	if (is_dir && install_strieq(name, f->name)) {
+	if (install_strieq(name, f->name) && (f->is_dir == is_dir || f->is_dir == -1)) {
 		f->found = 1;
 		f->is_dir = is_dir;
 		f->extent = extent;
@@ -52,7 +56,7 @@ struct install_write_ctx {
 
 static int install_write_cb(const void *data, size_t len, void *ctx) {
 	struct install_write_ctx *w = (struct install_write_ctx *)ctx;
-	return fwrite(data, 1, len, w->file) != len;
+	return fwrite(data, len, 1, w->file) != 1;
 }
 
 static int install_copy_file(iso9660_t *iso, uint32_t extent, uint32_t size,
@@ -65,6 +69,7 @@ static int install_copy_file(iso9660_t *iso, uint32_t extent, uint32_t size,
 	fprintf(stdout, "  %s (%u bytes)\n", path, (uint32_t)size);
 	struct install_write_ctx w = { f };
 	int rc = iso9660_read_data(iso, extent, size, install_write_cb, &w);
+	fprintf(stdout, "  done %s rc=%d\n", path, rc);
 	fat32_fclose(f);
 	if (rc != 0) fprintf(stderr, "Failed to read ISO data for '%s'.\n", path);
 	return rc;
@@ -126,6 +131,93 @@ static int install_copy_dir_cb(const char *name, size_t name_len, int is_dir,
 	return install_copy_file(d->iso, extent, size, path, d->stdout, d->stderr);
 }
 
+static void store_le64(uint8_t *p, uint64_t v) {
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)((v >> 8) & 0xFF);
+	p[2] = (uint8_t)((v >> 16) & 0xFF);
+	p[3] = (uint8_t)((v >> 24) & 0xFF);
+	p[4] = (uint8_t)((v >> 32) & 0xFF);
+	p[5] = (uint8_t)((v >> 40) & 0xFF);
+	p[6] = (uint8_t)((v >> 48) & 0xFF);
+	p[7] = (uint8_t)((v >> 56) & 0xFF);
+}
+
+static int install_limine_bios(struct block_dev *disk, FILE *stdout, FILE *stderr)
+{
+	const uint8_t *img = binary_limine_hdd_bin_data;
+	size_t img_size = sizeof(binary_limine_hdd_bin_data);
+	if (img_size < 512) {
+		fputs(stderr, "limine: embedded bootloader image is too small.\n");
+		return 1;
+	}
+
+	uint8_t orig_mbr[70];
+	uint8_t timestamp[6];
+	uint8_t sector[512];
+
+	if (read_sector(disk, 0, sector) != 0) {
+		fputs(stderr, "limine: failed to read MBR.\n");
+		return 1;
+	}
+	/* Save timestamp (offset 218, 6 bytes) and partition table (440, 70 bytes). */
+	for (int i = 0; i < 6; i++) timestamp[i] = sector[218 + i];
+	for (int i = 0; i < 70; i++) orig_mbr[i] = sector[440 + i];
+
+	/* Stage2 location: byte offset 4096 (sector 8), within MBR->partition gap. */
+	uint64_t stage2_loc = 4096;
+	uint64_t stage2_sectors = (img_size - 512 + 511) / 512;
+	uint64_t stage2_end = stage2_loc + stage2_sectors * 512;
+	/* Ensure we don't overlap partition start (assume partition at >= 1MiB). */
+	if (stage2_end > 1024 * 1024) {
+		fputs(stderr, "limine: stage2 too large for boot gap.\n");
+		return 1;
+	}
+
+	fprintf(stdout, "Installing Limine BIOS bootloader (stage2 @ 0x%lx)...\n",
+	        (unsigned long)stage2_loc);
+
+	/* Write stage1 (MBR boot sector). */
+	uint8_t bootsect[512];
+	for (int i = 0; i < 512; i++) bootsect[i] = img[i];
+	/* Patch stage2 location at offset 0x1a4 (little-endian uint64). */
+	store_le64(bootsect + 0x1a4, stage2_loc);
+	/* Preserve original timestamp and partition table. */
+	for (int i = 0; i < 6; i++) bootsect[218 + i] = timestamp[i];
+	for (int i = 0; i < 70; i++) bootsect[440 + i] = orig_mbr[i];
+	if (write_sector(disk, 0, bootsect) != 0) {
+		fputs(stderr, "limine: failed to write MBR.\n");
+		return 1;
+	}
+
+	/* Write stage2. */
+	uint8_t buf[512];
+	size_t off = 512;
+	uint64_t lba = stage2_loc / 512;
+	while (off < img_size) {
+		size_t chunk = img_size - off;
+		if (chunk > 512) chunk = 512;
+		for (size_t i = 0; i < 512; i++) buf[i] = (i < chunk) ? img[off + i] : 0;
+		if (write_sector(disk, lba, buf) != 0) {
+			fprintf(stderr, "limine: failed to write stage2 at LBA %lu.\n", (unsigned long)lba);
+			return 1;
+		}
+		off += chunk;
+		lba++;
+	}
+
+	/* Restore original partition table/timestamp on MBR (already in bootsect, but be safe). */
+	(void)read_sector(disk, 0, sector);
+	for (int i = 0; i < 6; i++) sector[218 + i] = timestamp[i];
+	for (int i = 0; i < 70; i++) sector[440 + i] = orig_mbr[i];
+	if (write_sector(disk, 0, sector) != 0) {
+		fputs(stderr, "limine: failed to restore MBR metadata.\n");
+		return 1;
+	}
+
+	fputs(stdout, "Limine BIOS bootloader installed.\n");
+	return 0;
+}
+
 int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 	struct block_dev *disk = selected_disk;
 	if (!disk || !disk->present ||
@@ -157,7 +249,7 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 		return 1;
 	}
 
-	struct install_find_ctx find = { "preinstalled", 0, 0, 0, 0 };
+	struct install_find_ctx find = { "preinstalled", 1, 0, 0, 0 };
 	iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
 	                 install_find_cb, &find);
 	if (!find.found) {
@@ -201,6 +293,42 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk) {
 		fputs(stderr, "Install failed.\n");
 		return 1;
 	}
+
+	/* Copy boot payload from ISO so the disk can boot. */
+	struct install_find_ctx boot = { "boot", 1, 0, 0, 0 };
+	iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
+	                 install_find_cb, &boot);
+	if (boot.found && boot.is_dir) {
+		if (fat32_mkdir("/boot") != 0) {
+			fprintf(stderr, "Failed to create '/boot'.\n");
+			return 1;
+		}
+		fputs(stdout, "Installing /boot -> /boot\n");
+		if (install_copy_dir(&iso_fs, boot.extent, boot.size, "/boot", 0,
+		                     stdout, stderr) != 0) {
+			fputs(stderr, "Install failed (boot files).\n");
+			return 1;
+		}
+	} else {
+		fputs(stderr, "Warning: no /boot directory found on ISO.\n");
+	}
+
+	/* Copy limine.conf to common locations if present at ISO root. */
+	struct install_find_ctx lcfg = { "limine.conf", 0, 0, 0, 0 };
+	iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size,
+	                 install_find_cb, &lcfg);
+	if (lcfg.found && !lcfg.is_dir) {
+		(void)fat32_mkdir("/boot");
+		(void)fat32_mkdir("/boot/limine");
+		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/boot/limine/limine.conf", stdout, stderr);
+		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/limine.conf", stdout, stderr);
+	}
+
+	if (install_limine_bios(disk, stdout, stderr) != 0) {
+		fputs(stderr, "Install failed (bootloader).\n");
+		return 1;
+	}
+
 	fputs(stdout, "Install complete.\n");
 	return 0;
 }
