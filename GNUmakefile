@@ -79,7 +79,7 @@ run-hdd: $(IMAGE_NAME).hdd
 
 # Toolchain for building userspace StubidOS apps.
 APP_CC := cc
-APP_CFLAGS := -O2 -pipe -Wall -Wextra -std=gnu11 -nostdlib -ffreestanding -fno-pie -fno-pic -m64 -mno-red-zone -fno-stack-protector -mno-mmx -mno-sse -mno-sse2 -mno-80387
+APP_CFLAGS := -O2 -pipe -Wall -Wextra -std=gnu11 -nostdlib -ffreestanding -fno-pie -fno-pic -m64 -mno-red-zone -fno-stack-protector -msse -msse2 -mfpmath=sse
 APP_LDFLAGS := -static -nostdlib
 
 .PHONY: apps

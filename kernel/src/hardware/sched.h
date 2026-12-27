@@ -58,6 +58,7 @@ struct process {
 
 	char cwd[PROC_CWD_LEN];
 	fd_entry_t fds[PROC_MAX_FDS];
+	uint8_t fpu_state[512] __attribute__((aligned(16)));
 };
 
 // Initialize the scheduler with the current execution context as pid 1

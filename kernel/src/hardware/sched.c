@@ -6,6 +6,7 @@
 #include "serial.h"
 #include "../libs/stdio.h"
 #include "../libs/string.h"
+#include "../memory.h"
 
 #include "gdt.h"
 #include "page_alloc.h"
@@ -26,6 +27,7 @@ static volatile int resched_requested = 0;
 static volatile int force_switch = 0;
 static spinlock_t sched_lock = 0;
 static volatile uint64_t fg_pid = 0;
+static uint8_t default_fpu_state[512] __attribute__((aligned(16)));
 
 static void proc_name_copy(char *dst, const char *src) {
 	size_t i = 0;
@@ -113,11 +115,16 @@ void sched_init(void) {
 		procs[i].image_size = 0;
 		procs[i].exit_code = 0;
 		procs[i].waited = 0;
+		for (int j=0;j<512;j++) procs[i].fpu_state[j]=0;
 	}
+
+	__asm__ volatile("fninit" ::: "memory");
+	__asm__ volatile("fxsave64 %0" : "=m"(default_fpu_state));
 
 	procs[0].pid = next_pid++;
 	proc_name_copy(procs[0].name, "shell");
 	procs[0].state = PROC_RUNNING;
+	memcpy(procs[0].fpu_state, default_fpu_state, sizeof(default_fpu_state));
 	procs[0].rsp = 0; // running on the initial boot stack
 	current_proc = &procs[0];
 	kernel_cr3 = vmm_current_pml4();
@@ -176,6 +183,8 @@ uint64_t sched_create(const char *name, proc_entry_t entry, void *arg) {
 
 	slot->pid = next_pid++;
 	proc_name_copy(slot->name, name);
+	memcpy(slot->fpu_state, default_fpu_state, sizeof(default_fpu_state));
+	memcpy(slot->fpu_state, default_fpu_state, sizeof(default_fpu_state));
 	slot->state = PROC_RUNNABLE;
 	slot->rsp = (uint64_t)sp;
 	slot->stack_base = (uint64_t)stack;
@@ -230,6 +239,8 @@ static void sched_do_switch(void) {
 	spin_unlock_irq(&sched_lock, flags);
 
 	sched_reap_except(prev, next);
+	if (prev) __asm__ volatile("fxsave64 %0" : "=m"(prev->fpu_state));
+	__asm__ volatile("fxrstor64 %0" :: "m"(next->fpu_state));
 	sched_context_switch(prev_rsp, next_rsp);
 }
 
@@ -263,6 +274,8 @@ void sched_exit(void) {
 	spin_unlock_irq(&sched_lock, flags);
 
 	sched_reap_except(prev, next);
+	if (prev) __asm__ volatile("fxsave64 %0" : "=m"(prev->fpu_state));
+	__asm__ volatile("fxrstor64 %0" :: "m"(next->fpu_state));
 	sched_context_switch(prev_rsp, next_rsp);
 	for (;;) {} // never reached
 }

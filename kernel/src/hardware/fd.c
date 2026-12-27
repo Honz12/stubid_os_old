@@ -53,7 +53,6 @@ struct kstat {
 };
 
 static size_t k_strlen(const char *s){ size_t n=0; if(!s) return 0; while(s[n]) n++; return n; }
-static void k_memcpy(void *dst,const void*src,size_t n){ uint8_t*d=(uint8_t*)dst; const uint8_t*s=(const uint8_t*)src; for(size_t i=0;i<n;i++) d[i]=s[i]; }
 static void k_memset(void *dst,int v,size_t n){ uint8_t*d=(uint8_t*)dst; for(size_t i=0;i<n;i++) d[i]=(uint8_t)v; }
 static int is_sep(char c){ return c=='/'; }
 
@@ -172,13 +171,6 @@ static int fd_refs_to_obj(struct process *p, void *obj, fd_kind_t kind) {
 	if (!p || !obj) return 0;
 	for (int i = 0; i < PROC_MAX_FDS; i++) if (p->fds[i].kind == kind && p->fds[i].obj == obj) n++;
 	return n;
-}
-
-static void fd_release_obj(fd_entry_t *e) {
-	if (!e || e->kind == FD_NONE) return;
-	if (e->kind == FD_FAT32 && e->obj) fclose((FILE *)e->obj);
-	else if (e->kind == FD_FAT32_DIR && e->obj) fat32_closedir((fat32_dir_t *)e->obj);
-	fd_zero(e);
 }
 
 int fd_openat(struct process *p, int dirfd, const char *path, int flags) {
