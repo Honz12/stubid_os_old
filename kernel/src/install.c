@@ -218,6 +218,33 @@ static int install_limine_bios(struct block_dev *disk, FILE *stdout, FILE *stder
 	return 0;
 }
 
+static void store_le32(uint8_t *p, uint32_t v) {
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)((v >> 8) & 0xFF);
+	p[2] = (uint8_t)((v >> 16) & 0xFF);
+	p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+static void make_part_dev(struct block_dev *out, struct block_dev *parent,
+                          uint32_t lba, uint32_t sectors, uint8_t index, uint8_t type,
+                          const char *id)
+{
+	*out = *parent;
+	out->id = id;
+	out->name[0] = 0;
+	/* copy id into name as fallback */
+	int i = 0;
+	while (id[i] && i < (int)sizeof(out->name) - 1) { out->name[i] = id[i]; i++; }
+	out->name[i] = 0;
+	out->parent = parent;
+	out->part_lba = lba;
+	out->part_sectors = sectors;
+	out->total_sectors = sectors;
+	out->part_index = index;
+	out->part_type = type;
+	out->present = 1;
+}
+
 int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, const char *volume_label) {
 	struct block_dev *disk = selected_disk;
 	if (!disk || !disk->present ||
@@ -294,36 +321,83 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 	}
 
 	uint32_t total_sectors = disk->total_sectors ? disk->total_sectors : 0x40000;
-	fprintf(stdout, "Formatting '%s' (%u sectors) as ext2...\n", disk->name, total_sectors);
-	int rc = fs_format(disk, "ext2", total_sectors, volume_label);
+	if (total_sectors < 65536) {
+		fputs(stderr, "Disk too small for two-partition install.\n");
+		return 1;
+	}
+
+	/* Layout: p1 FAT32 boot (128MiB, min 32MiB), p2 ext2 rest */
+	uint32_t p1_start = 2048;
+	uint32_t p1_sectors = 128 * 1024 * 2; /* 128 MiB */
+	if (p1_sectors > total_sectors / 4) p1_sectors = total_sectors / 4;
+	if (p1_sectors < 32 * 1024 * 2) p1_sectors = 32 * 1024 * 2; /* 32 MiB */
+	uint32_t p2_start = p1_start + p1_sectors;
+	if (p2_start + 65536 > total_sectors) {
+		fputs(stderr, "Disk too small for two-partition install.\n");
+		return 1;
+	}
+	uint32_t p2_sectors = total_sectors - p2_start;
+
+	/* Write MBR with two partitions */
+	uint8_t mbr[512];
+	for (int i = 0; i < 512; i++) mbr[i] = 0;
+	uint8_t *pe1 = mbr + 446;
+	pe1[0] = 0x80; /* bootable */
+	pe1[1] = 0xFF; pe1[2] = 0xFF; pe1[3] = 0xFE;
+	pe1[4] = 0x0C; /* FAT32 LBA */
+	pe1[5] = 0xFF; pe1[6] = 0xFF; pe1[7] = 0xFE;
+	store_le32(pe1 + 8, p1_start);
+	store_le32(pe1 + 12, p1_sectors);
+
+	uint8_t *pe2 = mbr + 446 + 16;
+	pe2[0] = 0x00;
+	pe2[1] = 0xFF; pe2[2] = 0xFF; pe2[3] = 0xFE;
+	pe2[4] = 0x83; /* Linux/ext2 */
+	pe2[5] = 0xFF; pe2[6] = 0xFF; pe2[7] = 0xFE;
+	store_le32(pe2 + 8, p2_start);
+	store_le32(pe2 + 12, p2_sectors);
+
+	mbr[510] = 0x55;
+	mbr[511] = 0xAA;
+	if (write_sector(disk, 0, mbr) != 0) {
+		fputs(stderr, "Failed to write partition table.\n");
+		return 1;
+	}
+
+	static char p1_id[16];
+	static char p2_id[16];
+	/* build ids like disk0p1 */
+	{
+		const char *base = disk->id ? disk->id : "disk0";
+		int bi = 0; while (base[bi] && bi < 10) { p1_id[bi] = base[bi]; p2_id[bi] = base[bi]; bi++; }
+		p1_id[bi] = 'p'; p1_id[bi+1] = '1'; p1_id[bi+2] = 0;
+		p2_id[bi] = 'p'; p2_id[bi+1] = '2'; p2_id[bi+2] = 0;
+	}
+
+	static struct block_dev p1dev;
+	static struct block_dev p2dev;
+	make_part_dev(&p1dev, disk, p1_start, p1_sectors, 1, 0x0C, p1_id);
+	make_part_dev(&p2dev, disk, p2_start, p2_sectors, 2, 0x83, p2_id);
+
+	fprintf(stdout, "Formatting %s (FAT32, %u sectors) for boot...\n", p1_id, p1_sectors);
+	int rc = fs_format(&p1dev, "fat32", p1_sectors, "STUBIBOOT");
 	if (rc != 0) {
-		fprintf(stderr, "Format failed (%d).\n", rc);
+		fprintf(stderr, "FAT32 format failed (%d).\n", rc);
 		return 1;
 	}
 
-	fprintf(stdout, "Installing %s/preinstalled -> /\n", payload_name);
-	if (install_copy_dir(&iso_fs, pre.extent, pre.size, "", 0,
-	                     stdout, stderr) != 0) {
-		fputs(stderr, "Install failed.\n");
-		return 1;
-	}
-
-	/* Install OS kernel payload (not the installer binary). */
+	/* Copy boot payload to FAT32 boot partition */
 	struct install_find_ctx boot = { "boot", 1, 0, 0, 0 };
 	iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &boot);
 	if (boot.found && boot.is_dir) {
-		if (fs_mkdir("/boot") != 0) {
-			fprintf(stderr, "Failed to create '/boot'.\n");
-			return 1;
-		}
-		fprintf(stdout, "Installing %s/boot -> /boot\n", payload_name);
+		(void)fs_mkdir("/boot");
+		fprintf(stdout, "Installing %s/boot -> boot partition /boot\n", payload_name);
 		if (install_copy_dir(&iso_fs, boot.extent, boot.size, "/boot", 0,
 		                     stdout, stderr) != 0) {
 			fputs(stderr, "Install failed (boot files).\n");
 			return 1;
 		}
 	} else {
-		/* Backward-compatible fallback: copy a single kernel file. */
 		struct install_find_ctx kern = { "kernel", 0, 0, 0, 0 };
 		iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &kern);
 		if (kern.found && !kern.is_dir) {
@@ -337,27 +411,26 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 		}
 	}
 
-	/* Install disk-mode limine.conf (points to /boot/kernel). */
+	/* limine.conf and limine-bios.sys on boot partition */
 	struct install_find_ctx lcfg = { "limine.conf", 0, 0, 0, 0 };
 	iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &lcfg);
 	if (!lcfg.found || lcfg.is_dir) {
-		/* Fallback: ISO root limine.conf */
 		struct install_find_ctx lcfg2 = { "limine.conf", 0, 0, 0, 0 };
 		iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size, install_find_cb, &lcfg2);
 		lcfg = lcfg2;
 	}
 	(void)fs_mkdir("/boot");
 	(void)fs_mkdir("/boot/limine");
+	(void)fs_mkdir("/limine");
 	if (lcfg.found && !lcfg.is_dir) {
 		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/boot/limine/limine.conf", stdout, stderr);
+		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/limine/limine.conf", stdout, stderr);
 		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/limine.conf", stdout, stderr);
 	} else {
 		fputs(stderr, "Warning: no limine.conf payload found; installed system may not boot.\n");
 	}
 
-	/* Install limine-bios.sys (required for BIOS boot stage 3). */
 	struct install_find_ctx lbios = { "limine-bios.sys", 0, 0, 0, 0 };
-	/* Prefer payload/boot/limine/limine-bios.sys */
 	if (boot.found && boot.is_dir) {
 		struct install_find_ctx bl = { "limine", 1, 0, 0, 0 };
 		iso9660_read_dir(&iso_fs, boot.extent, boot.size, install_find_cb, &bl);
@@ -366,7 +439,6 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 		}
 	}
 	if (!lbios.found || lbios.is_dir) {
-		/* Fallback: ISO root /boot/limine (installer boot files) */
 		struct install_find_ctx iboot = { "boot", 1, 0, 0, 0 };
 		iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size, install_find_cb, &iboot);
 		if (iboot.found && iboot.is_dir) {
@@ -379,16 +451,37 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 	}
 	if (lbios.found && !lbios.is_dir) {
 		install_copy_file(&iso_fs, lbios.extent, lbios.size, "/boot/limine/limine-bios.sys", stdout, stderr);
+		install_copy_file(&iso_fs, lbios.extent, lbios.size, "/boot/limine-bios.sys", stdout, stderr);
+		install_copy_file(&iso_fs, lbios.extent, lbios.size, "/limine/limine-bios.sys", stdout, stderr);
+		install_copy_file(&iso_fs, lbios.extent, lbios.size, "/limine-bios.sys", stdout, stderr);
 	} else {
 		fputs(stderr, "Warning: limine-bios.sys not found; installed system may fail BIOS boot.\n");
 	}
 
+	/* Format and populate ext2 data partition */
+	fprintf(stdout, "Formatting %s (ext2, %u sectors) for data...\n", p2_id, p2_sectors);
+	rc = fs_format(&p2dev, "ext2", p2_sectors, volume_label ? volume_label : "STUBIDOS");
+	if (rc != 0) {
+		fprintf(stderr, "ext2 format failed (%d).\n", rc);
+		return 1;
+	}
+
+	fprintf(stdout, "Installing %s/preinstalled -> data partition /\n", payload_name);
+	if (install_copy_dir(&iso_fs, pre.extent, pre.size, "", 0,
+	                     stdout, stderr) != 0) {
+		fputs(stderr, "Install failed.\n");
+		return 1;
+	}
+
+	/* install limine BIOS stage1/2 to MBR */
 	if (install_limine_bios(disk, stdout, stderr) != 0) {
 		fputs(stderr, "Install failed (bootloader).\n");
 		return 1;
 	}
 
-	fputs(stdout, "Install complete.\n");
+	/* leave data partition mounted */
+	fs_mount(&p2dev);
+
+	fputs(stdout, "Install complete (p1=FAT32 boot, p2=ext2 data).\n");
 	return 0;
 }
-

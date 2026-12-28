@@ -7,6 +7,10 @@
 #define EXT2_BPS                  512u
 #define EXT2_SB_MAGIC             0xEF53u
 #define EXT2_FEATURE_INCOMPAT_FILETYPE 0x0002u
+#define EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER 0x0001u
+#define EXT2_FEATURE_RO_COMPAT_LARGE_FILE   0x0002u
+#define EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER 0x0001u
+#define EXT2_FEATURE_RO_COMPAT_LARGE_FILE   0x0002u
 
 #define EXT2_S_IFMT               0xF000u
 #define EXT2_S_IFREG              0x8000u
@@ -392,7 +396,7 @@ static ext2_volume_t *ext2_active_vol(void)
 	if (ext2_vol.dev && ext2_vol.dev->present && ext2_vol.sb_block) {
 		return &ext2_vol;
 	}
-	struct block_dev *disk = block_get_primary_ata();
+	struct block_dev *disk = block_get_data_partition();
 	if (!disk || !disk->present) return NULL;
 	if (ext2_load_volume(&ext2_vol, disk) != 0) return NULL;
 	return &ext2_vol;
@@ -2080,6 +2084,9 @@ int ext2_format_disk(struct block_dev *dev, uint32_t total_sectors, const char *
 	uint32_t total_free_blocks = 0;
 	uint32_t total_free_inodes = 0;
 	uint32_t root_data = 0, lf_data = 0;
+	extern FILE serial;
+	fprintf(&serial, "EXT2FMT: bs=%u bpg=%u ipg=%u groups=%u desc_blocks=%u first_data=%u blocks=%u\n",
+		(unsigned)v.block_size,(unsigned)v.blocks_per_group,(unsigned)v.inodes_per_group,(unsigned)v.group_count,(unsigned)v.desc_blocks,(unsigned)v.first_data_block,(unsigned)v.blocks_count);
 
 	for (uint32_t g = 0; g < v.group_count; g++) {
 		uint32_t bb, ib, it, first_free;
@@ -2137,7 +2144,7 @@ int ext2_format_disk(struct block_dev *dev, uint32_t total_sectors, const char *
 	e_put16(sb + SB_BLOCK_GROUP_NR, 0);
 	e_put32(sb + SB_FEATURE_COMPAT, 0);
 	e_put32(sb + SB_FEATURE_INCOMPAT, EXT2_FEATURE_INCOMPAT_FILETYPE);
-	e_put32(sb + SB_FEATURE_RO_COMPAT, 0);
+	e_put32(sb + SB_FEATURE_RO_COMPAT, EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER);
 	sb[0x68] = 0x5A; sb[0x69] = 0x54; sb[0x6A] = 0x42; sb[0x6B] = 0x49;
 	sb[0x6C] = 0x44; sb[0x6D] = 0x00; sb[0x6E] = 0x20; sb[0x6F] = 0x26;
 	if (label) {

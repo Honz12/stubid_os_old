@@ -582,7 +582,7 @@ static fat32_volume_t *fat32_active_vol(void)
 	if (fat32_vol.dev && fat32_vol.dev->present && fat32_vol.fat_buf) {
 		return &fat32_vol;
 	}
-	struct block_dev *disk = block_get_primary_ata();
+	struct block_dev *disk = block_get_data_partition();
 	if (!disk || !disk->present) return NULL;
 	if (fat32_mount(disk) != 0) return NULL;
 	return &fat32_vol;

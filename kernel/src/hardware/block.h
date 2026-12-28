@@ -14,7 +14,7 @@ typedef enum {
 extern const char *const block_dev_type_names[];
 
 struct block_dev {
-	const char *id;         // stable selection id ("disk0", "iso0", ...)
+	const char *id;         // stable selection id ("disk0", "disk0p1", "iso0", ...)
 	char name[12];          // display name: FS label or fallback id
 	block_dev_type type;
 
@@ -33,6 +33,13 @@ struct block_dev {
 	uint32_t sector_size;   // bytes per logical sector/block
 	uint32_t total_sectors; // LBA28 capacity in sectors (0 if unknown)
 	int present;            // 1 if device identified/ready
+
+	// Partition view (if parent != NULL, this dev maps into parent)
+	struct block_dev *parent;
+	uint64_t part_lba;      // starting LBA on parent
+	uint32_t part_sectors;  // size in sectors
+	uint8_t part_index;     // 1-based partition index
+	uint8_t part_type;      // MBR partition type
 };
 
 // Preconfigured devices (edit fields before block_init_dev() to target another device).
@@ -48,6 +55,9 @@ int block_init_dev(struct block_dev *dev);
 
 // Return the first registered device that is a writable ATA/AHCI-ATA disk.
 struct block_dev *block_get_primary_ata(void);
+
+// Return preferred data partition (ext2 partition first, then FAT32 partition, then whole disk).
+struct block_dev *block_get_data_partition(void);
 
 // Scan for disk devices (ATA primary, ATAPI secondary, AHCI via PCI config
 // space). Registers discovered devices in disk_devices[] and returns how
