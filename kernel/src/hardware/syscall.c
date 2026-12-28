@@ -119,7 +119,17 @@ void syscall_dispatch(struct syscall_regs *r) {
 		case 24:  /* sched_yield */ { sched_yield(); ret = 0; break; }
 		case 32:  /* dup */         ret = fd_dup(p, (int)r->rdi); break;
 		case 33:  /* dup2 */        ret = fd_dup2(p, (int)r->rdi, (int)r->rsi); break;
-		case 35:  /* nanosleep */   ret = 0; break; /* stub */
+		case 35:  /* nanosleep */ {
+			struct { int64_t tv_sec; int64_t tv_nsec; } *req = (void *)r->rdi;
+			uint64_t ms = 0;
+			if (req) {
+				if (req->tv_sec > 0) ms += (uint64_t)req->tv_sec * 1000ULL;
+				if (req->tv_nsec > 0) ms += (uint64_t)req->tv_nsec / 1000000ULL;
+			}
+			uint64_t start = time_uptime_ms();
+			while (time_uptime_ms() - start < ms) { __asm__ volatile("sti; hlt"); }
+			ret = 0; break;
+		}
 		case 39:  /* getpid */      ret = sys_getpid(); break;
 		case 60:  /* exit */        ret = sys_exit((int)r->rdi); break;
 		case 62:  /* kill */        ret = (sched_kill((uint64_t)r->rdi) == 0) ? 0 : -ESRCH; break;

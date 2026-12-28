@@ -509,39 +509,6 @@ COMMAND_FN_DEF(spawn) {
 	return 0;
 }
 
-COMMAND_FN_DEF(kill) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: kill <pid>\n");
-		return 1;
-	}
-	uint64_t pid;
-	if (str_to_uint_dec(argv[1], &pid) != 0) {
-		fputs(stderr, "Invalid pid.\n");
-		return 1;
-	}
-	if (sched_kill(pid) != 0) {
-		fprintf(stderr, "Cannot kill pid %lu.\n", (unsigned long)pid);
-		return 1;
-	}
-	fprintf(stdout, "Killed pid %lu.\n", (unsigned long)pid);
-	return 0;
-}
-
-COMMAND_FN_DEF(yield) {
-	sched_yield();
-	return 0;
-}
-
-COMMAND_FN_DEF(shutdown) {
-	qemu_shutdown();
-	return 1;
-}
-
-COMMAND_FN_DEF(reboot) {
-	qemu_reboot();
-	return 1;
-}
-
 COMMAND_FN_DEF(help) {
 	for (int i = 0; i < command_map.commandc; i++) {
 		fprintf(shell_log, "%d\n", i);
@@ -612,11 +579,6 @@ int init_shell(uint32_t max_command_count) {
 	add_command("dformat", &cmd_dformat, &command_map);
 	add_command("ps", &cmd_ps, &command_map);
 	add_command("spawn", &cmd_spawn, &command_map);
-	add_command("kill", &cmd_kill, &command_map);
-	add_command("yield", &cmd_yield, &command_map);
-
-	add_command("shutdown", &cmd_shutdown, &command_map);
-	add_command("reboot", &cmd_reboot, &command_map);
 
 	add_command("help", &cmd_help, &command_map);
 	add_command("loop", &cmd_loop, &command_map);
