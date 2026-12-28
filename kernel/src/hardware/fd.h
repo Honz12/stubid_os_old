@@ -37,8 +37,11 @@ int64_t fd_statat(struct process *p, int dirfd, const char *path, void *st, size
 int fd_getcwd(struct process *p, char *buf, size_t size);
 int fd_chdir(struct process *p, const char *path);
 int fd_mkdir(struct process *p, const char *path);
+int fd_mkdirat(struct process *p, int dirfd, const char *path);
 int fd_rmdir(struct process *p, const char *path);
 int fd_unlink(struct process *p, const char *path);
+int fd_unlinkat(struct process *p, int dirfd, const char *path, int flags);
 int fd_rename(struct process *p, const char *oldpath, const char *newpath);
+int fd_renameat(struct process *p, int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
 int fd_fcntl(struct process *p, int fd, int cmd, long arg);
 int fd_resolve_path(struct process *p, int dirfd, const char *path, char *out, size_t out_size);
