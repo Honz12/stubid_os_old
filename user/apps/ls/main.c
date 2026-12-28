@@ -1,18 +1,4 @@
-#if defined(__linux__) && __STDC_HOSTED__
-#define _XOPEN_SOURCE 700
-#include <dirent.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <errno.h>
-#ifndef DT_UNKNOWN
-#define DT_UNKNOWN 0
-#endif
-#ifndef DT_DIR
-#define DT_DIR 4
-#endif
-#else
 #include <syscalls.h>
-#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -104,61 +90,6 @@ static int add_entry(struct ls_entry **items, size_t *count, size_t *cap,
 	(*count)++;
 	return 0;
 }
-
-#if defined(__linux__) && __STDC_HOSTED__
-
-static int probe_dir(const char *full_path) {
-	struct stat st;
-	if (stat(full_path, &st) != 0) return 0;
-	return S_ISDIR(st.st_mode) ? 1 : 0;
-}
-
-static int get_file_size(const char *full_path, unsigned long long *out) {
-	struct stat st;
-	if (stat(full_path, &st) != 0) return -1;
-	*out = (unsigned long long)st.st_size;
-	return 0;
-}
-
-static int read_dir(const char *path, bool show_hidden, struct ls_entry **out, size_t *count) {
-	*out = NULL;
-	*count = 0;
-	size_t cap = 0;
-
-	DIR *dir = opendir(path);
-	if (!dir) return -1;
-
-	struct dirent *de;
-	while ((de = readdir(dir)) != NULL) {
-		const char *name = de->d_name;
-		if (!show_hidden && name[0] == '.') continue;
-		if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) continue;
-
-		char *full = path_join(path, name);
-		if (!full) { closedir(dir); free_entries(*out, *count); *out = NULL; *count = 0; return -1; }
-
-		int is_dir = 0;
-		if (de->d_type == DT_DIR) is_dir = 1;
-		else if (de->d_type == DT_UNKNOWN) is_dir = probe_dir(full);
-		else is_dir = 0;
-
-		unsigned long long size = 0;
-		int has_size = (get_file_size(full, &size) == 0) ? 1 : 0;
-		free(full);
-
-		if (add_entry(out, count, &cap, name, is_dir, has_size, size) != 0) {
-			closedir(dir);
-			free_entries(*out, *count);
-			*out = NULL; *count = 0;
-			return -1;
-		}
-	}
-	closedir(dir);
-	sort_entries(*out, *count);
-	return 0;
-}
-
-#else /* StubidOS */
 
 struct linux_dirent64 {
 	uint64_t d_ino;
@@ -254,8 +185,6 @@ static int read_dir(const char *path, bool show_hidden, struct ls_entry **out, s
 	sort_entries(*out, *count);
 	return 0;
 }
-
-#endif
 
 static void print_entry(const struct ls_entry *e, bool show_long) {
 	if (show_long) {
