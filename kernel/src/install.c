@@ -1,5 +1,5 @@
 #include <memory.h>
-#include "drivers/fs/fat32.h"
+#include "drivers/fs/fs.h"
 #include "drivers/fs/iso9660.h"
 #include "shell.h"
 #include "libs/stdio.h"
@@ -61,7 +61,7 @@ static int install_write_cb(const void *data, size_t len, void *ctx) {
 
 static int install_copy_file(iso9660_t *iso, uint32_t extent, uint32_t size,
                              const char *path, FILE *stdout, FILE *stderr) {
-	FILE *f = fat32_fopen_flags(path, 1, 1);
+	FILE *f = fs_fopen_flags(path, 1, 1);
 	if (!f) {
 		fprintf(stderr, "Failed to create '%s'.\n", path);
 		return 1;
@@ -70,7 +70,7 @@ static int install_copy_file(iso9660_t *iso, uint32_t extent, uint32_t size,
 	struct install_write_ctx w = { f };
 	int rc = iso9660_read_data(iso, extent, size, install_write_cb, &w);
 	fprintf(stdout, "  done %s rc=%d\n", path, rc);
-	fat32_fclose(f);
+	fs_fclose(f);
 	if (rc != 0) fprintf(stderr, "Failed to read ISO data for '%s'.\n", path);
 	return rc;
 }
@@ -120,7 +120,7 @@ static int install_copy_dir_cb(const char *name, size_t name_len, int is_dir,
 	path[prefix_len + 1 + name_len] = '\0';
 
 	if (is_dir) {
-		if (fat32_mkdir(path) != 0) {
+		if (fs_mkdir(path) != 0) {
 			fprintf(d->stderr, "Failed to create directory '%s'.\n", path);
 			return 1;
 		}
@@ -218,7 +218,7 @@ static int install_limine_bios(struct block_dev *disk, FILE *stdout, FILE *stder
 	return 0;
 }
 
-int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, const char *fat_label) {
+int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, const char *volume_label) {
 	struct block_dev *disk = selected_disk;
 	if (!disk || !disk->present ||
 	    (disk->type != BLOCK_DEV_ATA && disk->type != BLOCK_DEV_AHCI_ATA)) {
@@ -294,14 +294,10 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 	}
 
 	uint32_t total_sectors = disk->total_sectors ? disk->total_sectors : 0x40000;
-	fprintf(stdout, "Formatting '%s' (%u sectors)...\n", disk->name, total_sectors);
-	int rc = fat32_format_disk(disk, total_sectors, fat_label);
+	fprintf(stdout, "Formatting '%s' (%u sectors) as ext2...\n", disk->name, total_sectors);
+	int rc = fs_format(disk, "ext2", total_sectors, volume_label);
 	if (rc != 0) {
 		fprintf(stderr, "Format failed (%d).\n", rc);
-		return 1;
-	}
-	if (fat32_mount(disk) != 0) {
-		fputs(stderr, "Failed to mount the formatted disk.\n");
 		return 1;
 	}
 
@@ -316,7 +312,7 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 	struct install_find_ctx boot = { "boot", 1, 0, 0, 0 };
 	iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &boot);
 	if (boot.found && boot.is_dir) {
-		if (fat32_mkdir("/boot") != 0) {
+		if (fs_mkdir("/boot") != 0) {
 			fprintf(stderr, "Failed to create '/boot'.\n");
 			return 1;
 		}
@@ -331,7 +327,7 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 		struct install_find_ctx kern = { "kernel", 0, 0, 0, 0 };
 		iso9660_read_dir(&iso_fs, payload_extent, payload_size, install_find_cb, &kern);
 		if (kern.found && !kern.is_dir) {
-			(void)fat32_mkdir("/boot");
+			(void)fs_mkdir("/boot");
 			if (install_copy_file(&iso_fs, kern.extent, kern.size, "/boot/kernel", stdout, stderr) != 0) {
 				fputs(stderr, "Install failed (kernel).\n");
 				return 1;
@@ -350,8 +346,8 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 		iso9660_read_dir(&iso_fs, iso_fs.root_extent, iso_fs.root_size, install_find_cb, &lcfg2);
 		lcfg = lcfg2;
 	}
-	(void)fat32_mkdir("/boot");
-	(void)fat32_mkdir("/boot/limine");
+	(void)fs_mkdir("/boot");
+	(void)fs_mkdir("/boot/limine");
 	if (lcfg.found && !lcfg.is_dir) {
 		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/boot/limine/limine.conf", stdout, stderr);
 		install_copy_file(&iso_fs, lcfg.extent, lcfg.size, "/limine.conf", stdout, stderr);
