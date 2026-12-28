@@ -23,15 +23,15 @@ typedef enum {
 	FD_NONE = 0,
 	FD_CONSOLE_IN,
 	FD_CONSOLE_OUT,
-	FD_FAT32,
-	FD_FAT32_DIR
+	FD_FILE,
+	FD_DIR
 } fd_kind_t;
 
 typedef struct {
 	fd_kind_t kind;
 	int flags;
 	uint32_t refcount;
-	void *obj; /* kernel FILE* for FAT32, fat32_dir_t* for dir, NULL for console */
+	void *obj; /* kernel FILE*, fs_dir_t*, or NULL for console */
 } fd_entry_t;
 
 struct process {

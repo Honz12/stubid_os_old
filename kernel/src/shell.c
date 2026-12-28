@@ -4,7 +4,7 @@
 #include "hardware/qemu.h"
 #include "hardware/sched.h"
 #include "display/term.h"
-#include "drivers/fs/fat32.h"
+#include "drivers/fs/fs.h"
 #include "exec/elf.h"
 
 typedef int (*command_fn)(
@@ -299,13 +299,11 @@ COMMAND_FN_DEF(dsel) {
 		const char *dev_name = argv[1];
 		selected_disk = block_get_disk(dev_name);
 		if (selected_disk) {
-			fat32_mount(selected_disk);
-			// If the disk has a FAT32 volume, show its label;
-			// otherwise show the device id (e.g., "disk0").
-			char label[12];
+			int mounted = fs_mount(selected_disk);
+			// Show the FS label when available, otherwise the device id.
+			char label[32];
 			const char *display = selected_disk->name;
-			if (fat32_volume_label(selected_disk, label, sizeof(label)) == 0 && label[0]) {
-				// replace the device name field with the FS label
+			if (fs_volume_label(selected_disk, label, sizeof(label)) == 0 && label[0]) {
 				int i = 0;
 				while (label[i] && i < (int)sizeof(selected_disk->name) - 1) {
 					selected_disk->name[i] = label[i];
@@ -316,7 +314,9 @@ COMMAND_FN_DEF(dsel) {
 			} else if (selected_disk->id) {
 				display = selected_disk->id;
 			}
-			fprintf(stdout, "Selected disk device '%s' (%p)\n", display, selected_disk);
+			fprintf(stdout, "Selected disk device '%s' (%p, FS: %s)%s\n",
+			        display, selected_disk, fs_type_name(),
+			        mounted == 0 ? "" : " (no supported filesystem)");
 			return 0;
 		}
 		else {
@@ -340,7 +340,9 @@ COMMAND_FN_DEF(dinfo) {
 
 	fprintf(stdout, "INFO OF VOLUME '%s' (id=%s):\n", selected_disk->name,
 	        selected_disk->id ? selected_disk->id : "?");
-	fprintf(stdout, "Volume type: %s\n", block_dev_type_names[selected_disk->type]);
+	fprintf(stdout, "Volume type: %s\n",
+	        (int)selected_disk->type < 6 ? block_dev_type_names[selected_disk->type] : "Unknown");
+	fprintf(stdout, "Filesystem: %s\n", fs_type_name());
 	fprintf(stdout, "Sector size: %d bytes\n", selected_disk->sector_size);
 	fprintf(stdout, "Present?: %s\n", selected_disk->present ? "true" : "false");
 	return 0;
@@ -418,17 +420,24 @@ COMMAND_FN_DEF(dformat) {
 		return 1;
 	}
 
-	uint32_t sectors = selected_disk->total_sectors ? selected_disk->total_sectors : 0x40000;
-	int rc = fat32_format_disk(selected_disk, sectors, "STUBIDOS");
-	if (rc == 0) {
-		fat32_mount(selected_disk);
+	if (argc > 2) {
+		fputs(stderr, "Usage: dformat [fat32|ext2]\n");
+		return 1;
 	}
-	return rc;
+	const char *type = argc == 2 ? argv[1] : NULL;
+	uint32_t sectors = selected_disk->total_sectors ? selected_disk->total_sectors : 0x40000;
+	int rc = fs_format(selected_disk, type, sectors, "STUBIDOS");
+	if (rc != 0) {
+		fprintf(stderr, "Failed to format disk as %s.\n", type ? type : fs_type_name());
+		return 1;
+	}
+	fprintf(stdout, "Formatted disk as %s.\n", fs_type_name());
+	return 0;
 }
 
 COMMAND_FN_DEF(ls) {
 	const char *path = argc >= 2 ? argv[1] : "/";
-	return list_dir(path, stdout);
+	return fs_list_dir(path, stdout);
 }
 
 COMMAND_FN_DEF(fcat) {
@@ -436,7 +445,7 @@ COMMAND_FN_DEF(fcat) {
 		fputs(stderr, "Expected one argument: fcat <path>\n");
 		return 1;
 	}
-	FILE *f = fat32_fopen(argv[1]);
+	FILE *f = fs_fopen(argv[1]);
 	if (!f) {
 		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
 		return 1;
@@ -446,7 +455,7 @@ COMMAND_FN_DEF(fcat) {
 	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
 		fwrite(buf, 1, n, stdout);
 	}
-	fat32_fclose(f);
+	fs_fclose(f);
 	return 0;
 }
 
@@ -455,14 +464,14 @@ COMMAND_FN_DEF(fwrite) {
 		fputs(stderr, "Expected two arguments: fwrite <path> <text>\n");
 		return 1;
 	}
-	FILE *f = fat32_fopen_flags(argv[1], 1, 1);
+	FILE *f = fs_fopen_flags(argv[1], 1, 1);
 	if (!f) {
 		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
 		return 1;
 	}
 	size_t len = strlen(argv[2]);
 	size_t written = fwrite(argv[2], 1, len, f);
-	fat32_fclose(f);
+	fs_fclose(f);
 	return written == len ? 0 : 1;
 }
 
@@ -471,7 +480,7 @@ COMMAND_FN_DEF(rm) {
 		fputs(stderr, "Expected one argument: rm <path>\n");
 		return 1;
 	}
-	if (fat32_remove(argv[1]) != 0) {
+	if (fs_remove(argv[1]) != 0) {
 		fprintf(stderr, "Failed to remove '%s'.\n", argv[1]);
 		return 1;
 	}
@@ -483,7 +492,7 @@ COMMAND_FN_DEF(rmdir) {
 		fputs(stderr, "Expected one argument: rmdir <path>\n");
 		return 1;
 	}
-	if (fat32_remove_dir(argv[1]) != 0) {
+	if (fs_remove_dir(argv[1]) != 0) {
 		fprintf(stderr, "Failed to remove directory '%s'.\n", argv[1]);
 		return 1;
 	}
