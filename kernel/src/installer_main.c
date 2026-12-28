@@ -135,23 +135,23 @@ void installer_main(void) {
 
 	printf("Target disk: %s\n", target->name);
 
-	char fat_label[9];
+	char volume_label[9];
 	while (1) {
-		puts("Enter your FAT label, max 8 characters, uppercase: ");
-		readln(fat_label, sizeof(fat_label));
+		puts("Enter volume label, max 8 characters: ");
+		readln(volume_label, sizeof(volume_label));
 
 		// Pad with spaces
 		int i = 0;
-		while (fat_label[i]) { i++; } // get to '\0'
-		while (i < sizeof(fat_label) - 1) { fat_label[i] = ' '; i++; }
-		fat_label[i] = 0;
+		while (volume_label[i]) { i++; } // get to '\0'
+		while (i < sizeof(volume_label) - 1) { volume_label[i] = ' '; i++; }
+		volume_label[i] = 0;
 
-		printf("Confirm label '%s' [Y/n]: \n", fat_label);
+		printf("Confirm label '%s' [Y/n]: \n", volume_label);
 		char c = getc();
 		if (c == 'Y' || c == 'y') break;
 	}
 
-	int rc = install_os(stdio_stream, stdio_stream, target, fat_label);
+	int rc = install_os(stdio_stream, stdio_stream, target, volume_label);
 	if (rc == 0) {
 		printf("\nInstallation finished. You can reboot now.\n");
 	} else {
