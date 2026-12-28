@@ -326,15 +326,24 @@ int install_os(FILE *stdout, FILE *stderr, struct block_dev *selected_disk, cons
 		return 1;
 	}
 
-	/* Layout: p1 FAT32 boot (128MiB, min 32MiB), p2 ext2 rest */
+	/* Layout: p1 FAT32 boot (128MiB default), p2 ext2 rest.
+	 * p1 must be large enough for a valid FAT32 volume (>=65525 clusters). */
 	uint32_t p1_start = 2048;
 	uint32_t p1_sectors = 128 * 1024 * 2; /* 128 MiB */
 	if (p1_sectors > total_sectors / 4) p1_sectors = total_sectors / 4;
-	if (p1_sectors < 32 * 1024 * 2) p1_sectors = 32 * 1024 * 2; /* 32 MiB */
+	uint32_t min_p1 = 64 * 1024 * 2; /* 64 MiB minimum for valid FAT32 */
+	uint32_t min_p2 = 32 * 1024 * 2; /* 32 MiB */
+	if (p1_sectors < min_p1) p1_sectors = min_p1;
 	uint32_t p2_start = p1_start + p1_sectors;
-	if (p2_start + 65536 > total_sectors) {
-		fputs(stderr, "Disk too small for two-partition install.\n");
-		return 1;
+	if (p2_start + min_p2 > total_sectors) {
+		/* shrink p1 to fit, but keep FAT32-valid */
+		if (total_sectors > p1_start + min_p1 + min_p2) {
+			p1_sectors = total_sectors - p1_start - min_p2;
+			p2_start = p1_start + p1_sectors;
+		} else {
+			fputs(stderr, "Disk too small for two-partition install (need >=128MiB).\n");
+			return 1;
+		}
 	}
 	uint32_t p2_sectors = total_sectors - p2_start;
 
