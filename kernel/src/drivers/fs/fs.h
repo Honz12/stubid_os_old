@@ -12,7 +12,8 @@
 typedef enum {
 	FS_TYPE_NONE = 0,
 	FS_TYPE_FAT32,
-	FS_TYPE_EXT2
+	FS_TYPE_EXT2,
+	FS_TYPE_PROC
 } fs_type_t;
 
 /* Auto-detect and mount either FAT32 or ext2 on dev. Returns 0 on success. */

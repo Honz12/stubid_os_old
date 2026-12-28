@@ -1,9 +1,11 @@
 #include "fs.h"
 #include "fat32.h"
 #include "ext2.h"
+#include "procfs.h"
 #include "../../hardware/block.h"
 #include "../../hardware/kalloc.h"
 #include "../../libs/string.h"
+#include "../../libs/stdio.h"
 
 struct fs_dir {
 	fs_type_t type;
@@ -108,6 +110,10 @@ FILE *fs_fopen(const char *path)
 
 FILE *fs_fopen_flags(const char *path, int create, int truncate)
 {
+	if (procfs_is_path(path)) {
+		if (create || truncate) return NULL;
+		return procfs_fopen(path);
+	}
 	switch (fs_active()) {
 		case FS_TYPE_FAT32: return fat32_fopen_flags(path, create, truncate);
 		case FS_TYPE_EXT2:  return ext2_fopen_flags(path, create, truncate);
@@ -117,12 +123,15 @@ FILE *fs_fopen_flags(const char *path, int create, int truncate)
 
 void fs_fclose(FILE *stream)
 {
+	/* procfs/ext2/fat32 all close via FILE->reset; use generic fclose */
 	if (fs_active_type == FS_TYPE_EXT2) ext2_fclose(stream);
-	else fat32_fclose(stream);
+	else if (fs_active_type == FS_TYPE_FAT32) fat32_fclose(stream);
+	else if (stream) fclose(stream);
 }
 
 int fs_mkdir(const char *path)
 {
+	if (procfs_is_path(path)) return 1;
 	switch (fs_active()) {
 		case FS_TYPE_FAT32: return fat32_mkdir(path);
 		case FS_TYPE_EXT2:  return ext2_mkdir(path);
@@ -132,6 +141,7 @@ int fs_mkdir(const char *path)
 
 int fs_remove(const char *path)
 {
+	if (procfs_is_path(path)) return 1;
 	switch (fs_active()) {
 		case FS_TYPE_FAT32: return fat32_remove(path);
 		case FS_TYPE_EXT2:  return ext2_remove(path);
@@ -141,6 +151,7 @@ int fs_remove(const char *path)
 
 int fs_remove_dir(const char *path)
 {
+	if (procfs_is_path(path)) return 1;
 	switch (fs_active()) {
 		case FS_TYPE_FAT32: return fat32_remove_dir(path);
 		case FS_TYPE_EXT2:  return ext2_remove_dir(path);
@@ -150,6 +161,7 @@ int fs_remove_dir(const char *path)
 
 int fs_list_dir(const char *path, FILE *out)
 {
+	if (procfs_is_path(path)) return procfs_list_dir(path, out);
 	switch (fs_active()) {
 		case FS_TYPE_FAT32: return list_dir(path, out);
 		case FS_TYPE_EXT2:  return ext2_list_dir(path, out);
@@ -159,6 +171,15 @@ int fs_list_dir(const char *path, FILE *out)
 
 fs_dir_t *fs_opendir(const char *path)
 {
+	if (procfs_is_path(path)) {
+		procfs_dir_t *backend = procfs_opendir(path);
+		if (!backend) return NULL;
+		fs_dir_t *d = (fs_dir_t *)kalloc(sizeof(*d));
+		if (!d) { procfs_closedir(backend); return NULL; }
+		d->type = FS_TYPE_PROC;
+		d->backend = backend;
+		return d;
+	}
 	void *backend = NULL;
 	switch (fs_active()) {
 		case FS_TYPE_FAT32: backend = fat32_opendir(path); break;
@@ -183,7 +204,11 @@ int fs_readdir(fs_dir_t *d, char *name, size_t name_cap,
 	if (!d) return -1;
 	if (d->type == FS_TYPE_EXT2)
 		return ext2_readdir((ext2_dir_t *)d->backend, name, name_cap, attr, size);
-	return fat32_readdir((fat32_dir_t *)d->backend, name, name_cap, attr, size);
+	if (d->type == FS_TYPE_FAT32)
+		return fat32_readdir((fat32_dir_t *)d->backend, name, name_cap, attr, size);
+	if (d->type == FS_TYPE_PROC)
+		return procfs_readdir((procfs_dir_t *)d->backend, name, name_cap, attr, size);
+	return -1;
 }
 
 void fs_readdir_unget(fs_dir_t *d, const char *name,
@@ -192,14 +217,17 @@ void fs_readdir_unget(fs_dir_t *d, const char *name,
 	if (!d) return;
 	if (d->type == FS_TYPE_EXT2)
 		ext2_readdir_unget((ext2_dir_t *)d->backend, name, attr, size);
-	else
+	else if (d->type == FS_TYPE_FAT32)
 		fat32_readdir_unget((fat32_dir_t *)d->backend, name, attr, size);
+	else if (d->type == FS_TYPE_PROC)
+		procfs_readdir_unget((procfs_dir_t *)d->backend, name, attr, size);
 }
 
 void fs_closedir(fs_dir_t *d)
 {
 	if (!d) return;
 	if (d->type == FS_TYPE_EXT2) ext2_closedir((ext2_dir_t *)d->backend);
-	else fat32_closedir((fat32_dir_t *)d->backend);
+	else if (d->type == FS_TYPE_FAT32) fat32_closedir((fat32_dir_t *)d->backend);
+	else if (d->type == FS_TYPE_PROC) procfs_closedir((procfs_dir_t *)d->backend);
 	kfree(d);
 }

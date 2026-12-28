@@ -451,34 +451,6 @@ COMMAND_FN_DEF(cd) {
 	return 0;
 }
 
-struct ps_ctx {
-	FILE *out;
-};
-
-static void ps_print_cb(const struct process *p, void *v) {
-	struct ps_ctx *ctx = (struct ps_ctx *)v;
-	const char *state = "?";
-	switch (p->state) {
-		case PROC_RUNNABLE: state = "ready"; break;
-		case PROC_RUNNING:  state = "run"; break;
-		case PROC_BLOCKED:  state = "block"; break;
-		case PROC_EXITED:   state = "exit"; break;
-		default: break;
-	}
-	fprintf(ctx->out, "%5lu %-16s %-7s %8lu\n",
-	        (unsigned long)p->pid, p->name, state, (unsigned long)p->ticks);
-}
-
-COMMAND_FN_DEF(ps) {
-	if (argc != 1) {
-		fputs(stderr, "Expected no arguments: ps\n");
-		return 1;
-	}
-	fputs(stdout, "  PID NAME             STATE    TICKS\n");
-	struct ps_ctx ctx = { stdout };
-	sched_list(&ps_print_cb, &ctx);
-	return 0;
-}
 
 static uint64_t spawn_counter = 0;
 
@@ -577,7 +549,6 @@ int init_shell(uint32_t max_command_count) {
 	add_command("dlist", &cmd_dlist, &command_map);
 	add_command("dread", &cmd_dread, &command_map);
 	add_command("dformat", &cmd_dformat, &command_map);
-	add_command("ps", &cmd_ps, &command_map);
 	add_command("spawn", &cmd_spawn, &command_map);
 
 	add_command("help", &cmd_help, &command_map);
