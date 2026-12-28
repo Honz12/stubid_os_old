@@ -273,8 +273,10 @@ int fat32_format_disk(struct block_dev *dev, uint32_t total_sectors, const char 
 		return -1;
 	}
 
-	/* MBR + one FAT32 LBA partition starting at 2048 (1MiB). */
-	const uint32_t part_lba = (total_sectors > 4096U) ? 2048U : 0U;
+	/* If formatting a partition device, format as raw volume (no MBR).
+	 * Otherwise create MBR + one FAT32 LBA partition starting at 2048 (1MiB). */
+	const int raw = (dev->parent != NULL);
+	const uint32_t part_lba = raw ? 0U : ((total_sectors > 4096U) ? 2048U : 0U);
 	const uint32_t part_sectors = (part_lba < total_sectors) ? (total_sectors - part_lba) : 0U;
 	if (part_sectors < 256U) return -1;
 
@@ -296,8 +298,8 @@ int fat32_format_disk(struct block_dev *dev, uint32_t total_sectors, const char 
 	uint32_t total_clusters = data_sectors / spc;
 	uint32_t free_clusters = total_clusters > 1U ? (total_clusters - 1U) : 0U;
 
-	/* 0. MBR (sector 0) when partitioned */
-	if (part_lba != 0) {
+	/* 0. MBR (sector 0) when partitioned (whole-disk only) */
+	if (!raw && part_lba != 0) {
 		uint8_t mbr[FAT32_BPS];
 		fat32_memset(mbr, 0, sizeof(mbr));
 		/* partition entry 0: type 0x0C (FAT32 LBA), active */
