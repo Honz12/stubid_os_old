@@ -3,6 +3,7 @@
 #include "hardware/kalloc.h"
 #include "hardware/qemu.h"
 #include "hardware/sched.h"
+#include "hardware/fd.h"
 #include "display/term.h"
 #include "drivers/fs/fs.h"
 #include "exec/elf.h"
@@ -435,65 +436,16 @@ COMMAND_FN_DEF(dformat) {
 	return 0;
 }
 
-COMMAND_FN_DEF(ls) {
-	const char *path = argc >= 2 ? argv[1] : "/";
-	return fs_list_dir(path, stdout);
-}
-
-COMMAND_FN_DEF(fcat) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: fcat <path>\n");
+COMMAND_FN_DEF(cd) {
+	const char *path = (argc >= 2) ? argv[1] : "/";
+	struct process *p = sched_current();
+	if (!p) {
+		fputs(stderr, "cd: no current process\n");
 		return 1;
 	}
-	FILE *f = fs_fopen(argv[1]);
-	if (!f) {
-		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
-		return 1;
-	}
-	char buf[512];
-	size_t n;
-	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-		fwrite(buf, 1, n, stdout);
-	}
-	fs_fclose(f);
-	return 0;
-}
-
-COMMAND_FN_DEF(fwrite) {
-	if (argc != 3) {
-		fputs(stderr, "Expected two arguments: fwrite <path> <text>\n");
-		return 1;
-	}
-	FILE *f = fs_fopen_flags(argv[1], 1, 1);
-	if (!f) {
-		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
-		return 1;
-	}
-	size_t len = strlen(argv[2]);
-	size_t written = fwrite(argv[2], 1, len, f);
-	fs_fclose(f);
-	return written == len ? 0 : 1;
-}
-
-COMMAND_FN_DEF(rm) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: rm <path>\n");
-		return 1;
-	}
-	if (fs_remove(argv[1]) != 0) {
-		fprintf(stderr, "Failed to remove '%s'.\n", argv[1]);
-		return 1;
-	}
-	return 0;
-}
-
-COMMAND_FN_DEF(rmdir) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: rmdir <path>\n");
-		return 1;
-	}
-	if (fs_remove_dir(argv[1]) != 0) {
-		fprintf(stderr, "Failed to remove directory '%s'.\n", argv[1]);
+	int rc = fd_chdir(p, path);
+	if (rc != 0) {
+		fprintf(stderr, "cd: failed to change directory to '%s' (%d)\n", path, rc);
 		return 1;
 	}
 	return 0;
@@ -590,12 +542,6 @@ COMMAND_FN_DEF(reboot) {
 	return 1;
 }
 
-COMMAND_FN_DEF(clear) {
-	term_clear(stdout);
-	stdout->flush(stdout);
-	return 0;
-}
-
 COMMAND_FN_DEF(help) {
 	for (int i = 0; i < command_map.commandc; i++) {
 		fprintf(shell_log, "%d\n", i);
@@ -624,14 +570,6 @@ COMMAND_FN_DEF(loop) {
 	}
 	fputs(stderr, "Too few arguments, expected at least three.");
 	return 1;
-}
-
-COMMAND_FN_DEF(echo) {
-	for (int i = 1; i < argc; i++) {
-		fputs(stdout, argv[i]);
-	}
-	fputc(stdout, '\n');
-	return 0;
 }
 
 int add_command(char *iden, command_fn entry_point, struct command_map *cmap) {
@@ -666,16 +604,12 @@ int init_shell(uint32_t max_command_count) {
 		return 1;
 	}
 
+	add_command("cd", &cmd_cd, &command_map);
 	add_command("dsel", &cmd_dsel, &command_map);
 	add_command("dinfo", &cmd_dinfo, &command_map);
 	add_command("dlist", &cmd_dlist, &command_map);
 	add_command("dread", &cmd_dread, &command_map);
 	add_command("dformat", &cmd_dformat, &command_map);
-	add_command("ls", &cmd_ls, &command_map);
-	add_command("fcat", &cmd_fcat, &command_map);
-	add_command("fwrite", &cmd_fwrite, &command_map);
-	add_command("rm", &cmd_rm, &command_map);
-	add_command("rmdir", &cmd_rmdir, &command_map);
 	add_command("ps", &cmd_ps, &command_map);
 	add_command("spawn", &cmd_spawn, &command_map);
 	add_command("kill", &cmd_kill, &command_map);
@@ -684,10 +618,8 @@ int init_shell(uint32_t max_command_count) {
 	add_command("shutdown", &cmd_shutdown, &command_map);
 	add_command("reboot", &cmd_reboot, &command_map);
 
-	add_command("clear", &cmd_clear, &command_map);
 	add_command("help", &cmd_help, &command_map);
 	add_command("loop", &cmd_loop, &command_map);
-	add_command("echo", &cmd_echo, &command_map);
 
 	return 0;
 }
