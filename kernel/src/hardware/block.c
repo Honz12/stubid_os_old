@@ -42,10 +42,75 @@ static void bmake_id(char *buf, size_t cap, const char *prefix, int idx) {
 	buf[p] = '\0';
 }
 
+static void bmake_part_id(char *buf, size_t cap, const char *disk_id, int part_idx) {
+	size_t p = 0;
+	while (disk_id && disk_id[p] && p + 4 < cap) { buf[p] = disk_id[p]; p++; }
+	if (p + 3 < cap) {
+		buf[p++] = 'p';
+		if (part_idx >= 10) { buf[p++] = (char)('0' + (part_idx / 10) % 10); buf[p++] = (char)('0' + part_idx % 10); }
+		else buf[p++] = (char)('0' + part_idx);
+	}
+	buf[p] = '\0';
+}
+
 // Devices discovered by block_scan_devices().
 static struct block_dev scanned_devices[MAX_DISK_DEVICES];
-static char scanned_ids[MAX_DISK_DEVICES][12];
+static char scanned_ids[MAX_DISK_DEVICES][16];
+static struct block_dev scanned_partitions[MAX_DISK_DEVICES];
+static char scanned_part_ids[MAX_DISK_DEVICES][16];
 struct block_dev *disk_devices[MAX_DISK_DEVICES] = { 0 };
+
+static uint32_t le32_local(const uint8_t *p) {
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int read_sector_once(struct block_dev *dev, uint64_t lba, void *dest);
+
+static void block_register_partitions(struct block_dev *parent, int *count, int *part_slot) {
+	if (!parent || !parent->present) return;
+	if (parent->type != BLOCK_DEV_ATA && parent->type != BLOCK_DEV_AHCI_ATA) return;
+	if (parent->sector_size != 512) return;
+	uint8_t mbr[512];
+	if (read_sector_once(parent, 0, mbr) != 0) return;
+	if (mbr[510] != 0x55 || mbr[511] != 0xAA) return;
+
+	for (int i = 0; i < 4 && *count < MAX_DISK_DEVICES && *part_slot < MAX_DISK_DEVICES; i++) {
+		const uint8_t *pe = mbr + 446 + i * 16;
+		uint8_t ptype = pe[4];
+		uint32_t lba = le32_local(pe + 8);
+		uint32_t sectors = le32_local(pe + 12);
+		if (ptype == 0 || sectors == 0) continue;
+		if ((uint64_t)lba + sectors > parent->total_sectors && parent->total_sectors != 0) continue;
+
+		struct block_dev *pd = &scanned_partitions[*part_slot];
+		for (size_t _i=0; _i<sizeof(*pd); _i++) ((uint8_t*)pd)[_i]=0;
+		bmake_part_id(scanned_part_ids[*part_slot], sizeof(scanned_part_ids[*part_slot]), parent->id ? parent->id : "disk", i + 1);
+		pd->id = scanned_part_ids[*part_slot];
+		bset_name(pd, pd->id);
+		pd->type = parent->type;
+		pd->io_base = parent->io_base;
+		pd->ctrl_base = parent->ctrl_base;
+		pd->drive = parent->drive;
+		pd->pci_bus = parent->pci_bus;
+		pd->pci_slot = parent->pci_slot;
+		pd->pci_func = parent->pci_func;
+		pd->ahci_port = parent->ahci_port;
+		pd->mmio = parent->mmio;
+		pd->sector_size = parent->sector_size;
+		pd->total_sectors = sectors;
+		pd->present = 1;
+		pd->parent = parent;
+		pd->part_lba = lba;
+		pd->part_sectors = sectors;
+		pd->part_index = (uint8_t)(i + 1);
+		pd->part_type = ptype;
+
+		disk_devices[*count] = pd;
+		(*count)++;
+		(*part_slot)++;
+		fprintf(&serial, "block: part %s type=0x%x lba=%u sectors=%u\n", pd->id, ptype, lba, sectors);
+	}
+}
 
 // Scan for disk devices instead of hardcoding them:
 //   - ATA on primary/secondary IDE channels (master+slave)
@@ -56,6 +121,7 @@ int block_scan_devices(void) {
 	int count = 0;
 	int disk_idx = 0;
 	int iso_idx = 0;
+	int part_slot = 0;
 
 	struct {
 		uint16_t io;
@@ -80,7 +146,9 @@ int block_scan_devices(void) {
 				bmake_id(scanned_ids[count], sizeof(scanned_ids[count]), "disk", disk_idx++);
 				cand.id = scanned_ids[count];
 				bset_name(&cand, cand.id);
-				scanned_devices[count++] = cand;
+				scanned_devices[count] = cand;
+				count++;
+				block_register_partitions(&scanned_devices[count-1], &count, &part_slot);
 				continue;
 			}
 
@@ -137,13 +205,25 @@ int block_scan_devices(void) {
 // Return the first registered device that is a writable ATA/AHCI-ATA disk.
 struct block_dev *block_get_primary_ata(void) {
 	for (int i = 0; i < MAX_DISK_DEVICES; i++) {
-		if (disk_devices[i] && disk_devices[i]->present &&
+		if (disk_devices[i] && disk_devices[i]->present && !disk_devices[i]->parent &&
 		    (disk_devices[i]->type == BLOCK_DEV_ATA ||
 		     disk_devices[i]->type == BLOCK_DEV_AHCI_ATA)) {
 			return disk_devices[i];
 		}
 	}
 	return NULL;
+}
+
+struct block_dev *block_get_data_partition(void) {
+	struct block_dev *fat = NULL;
+	for (int i = 0; i < MAX_DISK_DEVICES; i++) {
+		struct block_dev *d = disk_devices[i];
+		if (!d || !d->present || !d->parent) continue;
+		if (d->part_type == 0x83) return d;
+		if ((d->part_type == 0x0C || d->part_type == 0x0B || d->part_type == 0x06 || d->part_type == 0x0E) && !fat) fat = d;
+	}
+	if (fat) return fat;
+	return block_get_primary_ata();
 }
 
 int block_init_dev(struct block_dev *dev) {
@@ -191,6 +271,10 @@ int read_sector(struct block_dev *dev, uint64_t lba, void *dest) {
 		fprintf(&serial, "block: read_sector invalid args\n");
 		return 1;
 	}
+	if (dev->parent) {
+		if (dev->part_sectors && lba >= dev->part_sectors) return 1;
+		return read_sector(dev->parent, dev->part_lba + lba, dest);
+	}
 	if (!dev->present) {
 		fprintf(&serial, "block[%s]: device not present\n", dev->name ? dev->name : "?");
 		return 1;
@@ -218,7 +302,14 @@ int read_sector(struct block_dev *dev, uint64_t lba, void *dest) {
 }
 
 int write_sector(struct block_dev *dev, uint64_t lba, const void *source) {
-	if (!dev || !dev->present || !source) {
+	if (!dev || !source) {
+		return -1;
+	}
+	if (dev->parent) {
+		if (dev->part_sectors && lba >= dev->part_sectors) return -1;
+		return write_sector(dev->parent, dev->part_lba + lba, source);
+	}
+	if (!dev->present) {
 		return -1;
 	}
 

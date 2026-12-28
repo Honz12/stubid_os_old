@@ -66,7 +66,7 @@ const char *fs_type_name(void)
 static fs_type_t fs_active(void)
 {
 	if (fs_active_type == FS_TYPE_NONE) {
-		struct block_dev *disk = block_get_primary_ata();
+		struct block_dev *disk = block_get_data_partition();
 		if (disk) fs_mount(disk);
 	}
 	return fs_active_type;
