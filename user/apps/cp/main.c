@@ -1,0 +1,49 @@
+#include <syscalls.h>
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+	if (argc != 3) {
+		printf("usage: cp <src> <dst>\n");
+		return 1;
+	}
+	int in = sys_open(argv[1], O_RDONLY, 0);
+	if (in < 0) {
+		printf("cp: cannot open '%s' (%d)\n", argv[1], in);
+		return 1;
+	}
+	struct stubid_stat st;
+	if (sys_fstat(in, &st) == 0 && (st.st_mode & 0170000) == 0040000) {
+		sys_close(in);
+		printf("cp: '%s' is a directory\n", argv[1]);
+		return 1;
+	}
+	int out = sys_open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (out < 0) {
+		printf("cp: cannot create '%s' (%d)\n", argv[2], out);
+		sys_close(in);
+		return 1;
+	}
+	char buf[512];
+	for (;;) {
+		long r = sys_read(in, buf, sizeof(buf));
+		if (r < 0) {
+			printf("cp: read error (%ld)\n", r);
+			sys_close(in); sys_close(out);
+			return 1;
+		}
+		if (r == 0) break;
+		long off = 0;
+		while (off < r) {
+			long w = sys_write(out, buf + off, (size_t)(r - off));
+			if (w <= 0) {
+				printf("cp: write error (%ld)\n", w);
+				sys_close(in); sys_close(out);
+				return 1;
+			}
+			off += w;
+		}
+	}
+	sys_close(in);
+	sys_close(out);
+	return 0;
+}
