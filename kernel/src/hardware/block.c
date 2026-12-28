@@ -15,7 +15,8 @@ const char *const block_dev_type_names[] = {
 	"ISO",
 	"ATAPI",
 	"ATA",
-	"AHCI-ATAPI"
+	"AHCI-ATAPI",
+	"AHCI-ATA"
 };
 
 static void bset_name(struct block_dev *dev, const char *name) {
