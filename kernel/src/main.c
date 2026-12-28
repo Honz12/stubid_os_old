@@ -337,7 +337,9 @@ void kmain(void) {
 	term.flush(&term);
 
 	while (1) {
-		fputs(stdio_stream, "Stubid > ");
+		struct process *p = sched_current();
+		const char *cwd = (p && p->cwd[0]) ? p->cwd : "/";
+		fprintf(stdio_stream, "Stubid:%s > ", cwd);
 		char command_buffer[COMMAND_BUFFER_SIZE];
 		shell_like_readln(command_buffer, last_command_buffer, sizeof(command_buffer) / sizeof(char));
 		fputs(&serial, command_buffer);

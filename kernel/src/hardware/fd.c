@@ -1,5 +1,5 @@
 #include "fd.h"
-#include "../drivers/fs/fat32.h"
+#include "../drivers/fs/fs.h"
 #include "../libs/stdio.h"
 #include "../libs/string.h"
 #include "serial.h"
@@ -111,7 +111,7 @@ int fd_resolve_path(struct process *p, int dirfd, const char *path, char *out, s
 		if (dirfd == AT_FDCWD_L) get_cwd(p, base, sizeof(base));
 		else {
 			/* only AT_FDCWD supported for now; dirfd must be a dir fd - resolve as cwd fallback */
-			if (p && dirfd >= 0 && dirfd < PROC_MAX_FDS && p->fds[dirfd].kind == FD_FAT32_DIR) {
+			if (p && dirfd >= 0 && dirfd < PROC_MAX_FDS && p->fds[dirfd].kind == FD_DIR) {
 				/* no per-fd path tracked; use cwd as conservative fallback */
 				get_cwd(p, base, sizeof(base));
 			} else {
@@ -191,29 +191,29 @@ int fd_openat(struct process *p, int dirfd, const char *path, int flags) {
 	if (want_dir && (accmode != O_RDONLY || create || trunc)) return -EINVAL_L;
 
 	if (!want_dir && accmode == O_RDONLY && !create && !trunc) {
-		fat32_dir_t *d = fat32_opendir(rpath);
-		if (d) { fd_init_entry(&p->fds[slot], FD_FAT32_DIR, flags, d); return slot; }
+		fs_dir_t *d = fs_opendir(rpath);
+		if (d) { fd_init_entry(&p->fds[slot], FD_DIR, flags, d); return slot; }
 	}
 
 	if (!want_dir) {
-		FILE *f = fat32_fopen_flags(rpath, create, trunc);
+		FILE *f = fs_fopen_flags(rpath, create, trunc);
 		if (f) {
 			if (flags & O_APPEND) fseek(f, 0, SEEK_END_L);
-			fd_init_entry(&p->fds[slot], FD_FAT32, flags, f);
+			fd_init_entry(&p->fds[slot], FD_FILE, flags, f);
 			return slot;
 		}
 	}
 
 	if (!want_dir && !create) {
-		fat32_dir_t *d = fat32_opendir(rpath);
+		fs_dir_t *d = fs_opendir(rpath);
 		if (d) {
-			if (accmode != O_RDONLY) { fat32_closedir(d); return -EISDIR_L; }
-			fd_init_entry(&p->fds[slot], FD_FAT32_DIR, flags, d); return slot;
+			if (accmode != O_RDONLY) { fs_closedir(d); return -EISDIR_L; }
+			fd_init_entry(&p->fds[slot], FD_DIR, flags, d); return slot;
 		}
 	}
 
 	if (want_dir) {
-		FILE *f = fat32_fopen_flags(rpath, 0, 0);
+		FILE *f = fs_fopen_flags(rpath, 0, 0);
 		if (f) { fclose(f); return -ENOTDIR_L; }
 		return -ENOENT_L;
 	}
@@ -232,8 +232,8 @@ int fd_close(struct process *p, int fd) {
 	fd_zero(e);
 	if (obj && fd_refs_to_obj(p, obj, kind) == 0) {
 		/* no more refs; close underlying */
-		if (kind == FD_FAT32) fclose((FILE *)obj);
-		else if (kind == FD_FAT32_DIR) fat32_closedir((fat32_dir_t *)obj);
+		if (kind == FD_FILE) fclose((FILE *)obj);
+		else if (kind == FD_DIR) fs_closedir((fs_dir_t *)obj);
 	}
 	return 0;
 }
@@ -246,8 +246,8 @@ void fd_close_all(struct process *p) {
 			void *obj = e->obj; fd_kind_t kind = e->kind;
 			fd_zero(e);
 			if (obj && fd_refs_to_obj(p, obj, kind) == 0) {
-				if (kind == FD_FAT32) fclose((FILE *)obj);
-				else if (kind == FD_FAT32_DIR) fat32_closedir((fat32_dir_t *)obj);
+				if (kind == FD_FILE) fclose((FILE *)obj);
+				else if (kind == FD_DIR) fs_closedir((fs_dir_t *)obj);
 			}
 		}
 	}
@@ -287,10 +287,10 @@ int64_t fd_read(struct process *p, int fd, void *buf, size_t count) {
 			}
 			return (int64_t)count;
 		}
-		case FD_FAT32:
+		case FD_FILE:
 			if (!e->obj) return -EBADF_L;
 			return (int64_t)fread(buf, 1, count, (FILE *)e->obj);
-		case FD_FAT32_DIR:
+		case FD_DIR:
 			return -EISDIR_L;
 		default:
 			return -EBADF_L;
@@ -311,11 +311,11 @@ int64_t fd_write(struct process *p, int fd, const void *buf, size_t count) {
 			for (size_t i = 0; i < count; i++) fputc(out, c[i]);
 			return (int64_t)count;
 		}
-		case FD_FAT32:
+		case FD_FILE:
 			if (!e->obj) return -EBADF_L;
 			if (e->flags & O_APPEND) fseek((FILE *)e->obj, 0, SEEK_END_L);
 			return (int64_t)fwrite(buf, 1, count, (FILE *)e->obj);
-		case FD_FAT32_DIR:
+		case FD_DIR:
 			return -EISDIR_L;
 		default:
 			return -EBADF_L;
@@ -327,7 +327,7 @@ int64_t fd_lseek(struct process *p, int fd, int64_t offset, int whence) {
 	fd_entry_t *e = &p->fds[fd];
 	if (e->kind == FD_NONE) return -EBADF_L;
 	if (e->kind == FD_CONSOLE_IN || e->kind == FD_CONSOLE_OUT) return -ESPIPE_L;
-	if (e->kind != FD_FAT32 || !e->obj) return -ESPIPE_L;
+	if (e->kind != FD_FILE || !e->obj) return -ESPIPE_L;
 	if (whence != SEEK_SET_L && whence != SEEK_CUR_L && whence != SEEK_END_L) return -EINVAL_L;
 	if (fseek((FILE *)e->obj, (long)offset, whence) != 0) return -EINVAL_L;
 	return (int64_t)ftell((FILE *)e->obj);
@@ -352,7 +352,7 @@ int64_t fd_getdents64(struct process *p, int fd, void *dirp, size_t count) {
 	if (!dirp) return -EFAULT_L;
 	fd_entry_t *e = &p->fds[fd];
 	if (e->kind == FD_NONE) return -EBADF_L;
-	if (e->kind != FD_FAT32_DIR || !e->obj) return -ENOTDIR_L;
+	if (e->kind != FD_DIR || !e->obj) return -ENOTDIR_L;
 
 	uint8_t *out = (uint8_t *)dirp;
 	size_t used = 0;
@@ -361,14 +361,14 @@ int64_t fd_getdents64(struct process *p, int fd, void *dirp, size_t count) {
 		char name[256];
 		uint8_t attr = 0;
 		uint32_t size = 0;
-		int rc = fat32_readdir((fat32_dir_t *)e->obj, name, sizeof(name), &attr, &size);
+		int rc = fs_readdir((fs_dir_t *)e->obj, name, sizeof(name), &attr, &size);
 		if (rc < 0) return -EIO_L;
 		if (rc == 0) break;
 		size_t name_len = k_strlen(name);
 		uint16_t reclen = align_up_u16((uint16_t)(19 + name_len + 1), 8);
 		if (used + reclen > count) {
 			if (used == 0) return -EINVAL_L;
-			fat32_readdir_unget((fat32_dir_t *)e->obj, name, attr, size);
+			fs_readdir_unget((fs_dir_t *)e->obj, name, attr, size);
 			break;
 		}
 		struct linux_dirent64 *de = (struct linux_dirent64 *)(out + used);
@@ -393,7 +393,7 @@ static void fill_kstat(struct kstat *st, uint32_t mode, uint32_t nlink, int64_t 
 	st->st_blocks = (size + 511) / 512;
 }
 
-static int64_t fat32_file_size(FILE *f) {
+static int64_t fs_file_size(FILE *f) {
 	if (!f) return 0;
 	long cur = ftell(f);
 	if (cur < 0) return 0;
@@ -415,11 +415,11 @@ int64_t fd_fstat(struct process *p, int fd, void *stbuf, size_t st_size) {
 			fill_kstat(st, 0020666, 1, 0);
 			st->st_rdev = 0x0501;
 			return 0;
-		case FD_FAT32_DIR:
+		case FD_DIR:
 			fill_kstat(st, 0040755, 2, 0);
 			return 0;
-		case FD_FAT32:
-			fill_kstat(st, 0100644, 1, fat32_file_size((FILE *)e->obj));
+		case FD_FILE:
+			fill_kstat(st, 0100644, 1, fs_file_size((FILE *)e->obj));
 			return 0;
 		default:
 			return -EBADF_L;
@@ -428,16 +428,16 @@ int64_t fd_fstat(struct process *p, int fd, void *stbuf, size_t st_size) {
 
 static int stat_resolved_path(const char *rpath, struct kstat *st) {
 	/* try directory */
-	fat32_dir_t *d = fat32_opendir(rpath);
+	fs_dir_t *d = fs_opendir(rpath);
 	if (d) {
-		fat32_closedir(d);
+		fs_closedir(d);
 		fill_kstat(st, 0040755, 2, 0);
 		return 0;
 	}
 	/* try file */
-	FILE *f = fat32_fopen_flags(rpath, 0, 0);
+	FILE *f = fs_fopen_flags(rpath, 0, 0);
 	if (f) {
-		int64_t sz = fat32_file_size(f);
+		int64_t sz = fs_file_size(f);
 		fclose(f);
 		fill_kstat(st, 0100644, 1, sz);
 		return 0;
@@ -487,14 +487,14 @@ int fd_chdir(struct process *p, const char *path) {
 	if (rpath[0] == '/' && rpath[1] == 0) {
 		p->cwd[0] = '/'; p->cwd[1] = 0; return 0;
 	}
-	fat32_dir_t *d = fat32_opendir(rpath);
+	fs_dir_t *d = fs_opendir(rpath);
 	if (!d) {
 		/* exists as file? */
-		FILE *f = fat32_fopen_flags(rpath, 0, 0);
+		FILE *f = fs_fopen_flags(rpath, 0, 0);
 		if (f) { fclose(f); return -ENOTDIR_L; }
 		return -ENOENT_L;
 	}
-	fat32_closedir(d);
+	fs_closedir(d);
 	size_t n = k_strlen(rpath);
 	if (n >= PROC_CWD_LEN) return -EINVAL_L;
 	for (size_t i = 0; i <= n; i++) p->cwd[i] = rpath[i];
@@ -505,14 +505,14 @@ int fd_mkdir(struct process *p, const char *path) {
 	if (!p || !path) return -EINVAL_L;
 	char rpath[256]; int rr = fd_resolve_path(p, AT_FDCWD_L, path, rpath, sizeof(rpath));
 	if (rr != 0) return rr;
-	return fat32_mkdir(rpath) == 0 ? 0 : -EIO_L;
+	return fs_mkdir(rpath) == 0 ? 0 : -EIO_L;
 }
 
 int fd_rmdir(struct process *p, const char *path) {
 	if (!p || !path) return -EINVAL_L;
 	char rpath[256]; int rr = fd_resolve_path(p, AT_FDCWD_L, path, rpath, sizeof(rpath));
 	if (rr != 0) return rr;
-	return fat32_remove_dir(rpath) == 0 ? 0 : -EIO_L;
+	return fs_remove_dir(rpath) == 0 ? 0 : -EIO_L;
 }
 
 int fd_unlink(struct process *p, const char *path) {
@@ -520,14 +520,14 @@ int fd_unlink(struct process *p, const char *path) {
 	char rpath[256]; int rr = fd_resolve_path(p, AT_FDCWD_L, path, rpath, sizeof(rpath));
 	if (rr != 0) return rr;
 	/* if directory, return EISDIR */
-	fat32_dir_t *d = fat32_opendir(rpath);
-	if (d) { fat32_closedir(d); return -EISDIR_L; }
-	return fat32_remove(rpath) == 0 ? 0 : -ENOENT_L;
+	fs_dir_t *d = fs_opendir(rpath);
+	if (d) { fs_closedir(d); return -EISDIR_L; }
+	return fs_remove(rpath) == 0 ? 0 : -ENOENT_L;
 }
 
 int fd_rename(struct process *p, const char *oldpath, const char *newpath) {
 	(void)p; (void)oldpath; (void)newpath;
-	return -ENOSYS_L; /* FAT32 rename not implemented */
+	return -ENOSYS_L; /* rename not implemented */
 }
 
 int fd_fcntl(struct process *p, int fd, int cmd, long arg) {

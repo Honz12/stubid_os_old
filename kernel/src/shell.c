@@ -3,8 +3,9 @@
 #include "hardware/kalloc.h"
 #include "hardware/qemu.h"
 #include "hardware/sched.h"
+#include "hardware/fd.h"
 #include "display/term.h"
-#include "drivers/fs/fat32.h"
+#include "drivers/fs/fs.h"
 #include "exec/elf.h"
 
 typedef int (*command_fn)(
@@ -299,13 +300,11 @@ COMMAND_FN_DEF(dsel) {
 		const char *dev_name = argv[1];
 		selected_disk = block_get_disk(dev_name);
 		if (selected_disk) {
-			fat32_mount(selected_disk);
-			// If the disk has a FAT32 volume, show its label;
-			// otherwise show the device id (e.g., "disk0").
-			char label[12];
+			int mounted = fs_mount(selected_disk);
+			// Show the FS label when available, otherwise the device id.
+			char label[32];
 			const char *display = selected_disk->name;
-			if (fat32_volume_label(selected_disk, label, sizeof(label)) == 0 && label[0]) {
-				// replace the device name field with the FS label
+			if (fs_volume_label(selected_disk, label, sizeof(label)) == 0 && label[0]) {
 				int i = 0;
 				while (label[i] && i < (int)sizeof(selected_disk->name) - 1) {
 					selected_disk->name[i] = label[i];
@@ -316,7 +315,9 @@ COMMAND_FN_DEF(dsel) {
 			} else if (selected_disk->id) {
 				display = selected_disk->id;
 			}
-			fprintf(stdout, "Selected disk device '%s' (%p)\n", display, selected_disk);
+			fprintf(stdout, "Selected disk device '%s' (%p, FS: %s)%s\n",
+			        display, selected_disk, fs_type_name(),
+			        mounted == 0 ? "" : " (no supported filesystem)");
 			return 0;
 		}
 		else {
@@ -340,7 +341,9 @@ COMMAND_FN_DEF(dinfo) {
 
 	fprintf(stdout, "INFO OF VOLUME '%s' (id=%s):\n", selected_disk->name,
 	        selected_disk->id ? selected_disk->id : "?");
-	fprintf(stdout, "Volume type: %s\n", block_dev_type_names[selected_disk->type]);
+	fprintf(stdout, "Volume type: %s\n",
+	        (int)selected_disk->type < 6 ? block_dev_type_names[selected_disk->type] : "Unknown");
+	fprintf(stdout, "Filesystem: %s\n", fs_type_name());
 	fprintf(stdout, "Sector size: %d bytes\n", selected_disk->sector_size);
 	fprintf(stdout, "Present?: %s\n", selected_disk->present ? "true" : "false");
 	return 0;
@@ -418,73 +421,31 @@ COMMAND_FN_DEF(dformat) {
 		return 1;
 	}
 
+	if (argc > 2) {
+		fputs(stderr, "Usage: dformat [fat32|ext2]\n");
+		return 1;
+	}
+	const char *type = argc == 2 ? argv[1] : NULL;
 	uint32_t sectors = selected_disk->total_sectors ? selected_disk->total_sectors : 0x40000;
-	int rc = fat32_format_disk(selected_disk, sectors, "STUBIDOS");
-	if (rc == 0) {
-		fat32_mount(selected_disk);
-	}
-	return rc;
-}
-
-COMMAND_FN_DEF(ls) {
-	const char *path = argc >= 2 ? argv[1] : "/";
-	return list_dir(path, stdout);
-}
-
-COMMAND_FN_DEF(fcat) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: fcat <path>\n");
+	int rc = fs_format(selected_disk, type, sectors, "STUBIDOS");
+	if (rc != 0) {
+		fprintf(stderr, "Failed to format disk as %s.\n", type ? type : fs_type_name());
 		return 1;
 	}
-	FILE *f = fat32_fopen(argv[1]);
-	if (!f) {
-		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
-		return 1;
-	}
-	char buf[512];
-	size_t n;
-	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-		fwrite(buf, 1, n, stdout);
-	}
-	fat32_fclose(f);
+	fprintf(stdout, "Formatted disk as %s.\n", fs_type_name());
 	return 0;
 }
 
-COMMAND_FN_DEF(fwrite) {
-	if (argc != 3) {
-		fputs(stderr, "Expected two arguments: fwrite <path> <text>\n");
+COMMAND_FN_DEF(cd) {
+	const char *path = (argc >= 2) ? argv[1] : "/";
+	struct process *p = sched_current();
+	if (!p) {
+		fputs(stderr, "cd: no current process\n");
 		return 1;
 	}
-	FILE *f = fat32_fopen_flags(argv[1], 1, 1);
-	if (!f) {
-		fprintf(stderr, "Failed to open '%s'.\n", argv[1]);
-		return 1;
-	}
-	size_t len = strlen(argv[2]);
-	size_t written = fwrite(argv[2], 1, len, f);
-	fat32_fclose(f);
-	return written == len ? 0 : 1;
-}
-
-COMMAND_FN_DEF(rm) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: rm <path>\n");
-		return 1;
-	}
-	if (fat32_remove(argv[1]) != 0) {
-		fprintf(stderr, "Failed to remove '%s'.\n", argv[1]);
-		return 1;
-	}
-	return 0;
-}
-
-COMMAND_FN_DEF(rmdir) {
-	if (argc != 2) {
-		fputs(stderr, "Expected one argument: rmdir <path>\n");
-		return 1;
-	}
-	if (fat32_remove_dir(argv[1]) != 0) {
-		fprintf(stderr, "Failed to remove directory '%s'.\n", argv[1]);
+	int rc = fd_chdir(p, path);
+	if (rc != 0) {
+		fprintf(stderr, "cd: failed to change directory to '%s' (%d)\n", path, rc);
 		return 1;
 	}
 	return 0;
@@ -581,12 +542,6 @@ COMMAND_FN_DEF(reboot) {
 	return 1;
 }
 
-COMMAND_FN_DEF(clear) {
-	term_clear(stdout);
-	stdout->flush(stdout);
-	return 0;
-}
-
 COMMAND_FN_DEF(help) {
 	for (int i = 0; i < command_map.commandc; i++) {
 		fprintf(shell_log, "%d\n", i);
@@ -615,14 +570,6 @@ COMMAND_FN_DEF(loop) {
 	}
 	fputs(stderr, "Too few arguments, expected at least three.");
 	return 1;
-}
-
-COMMAND_FN_DEF(echo) {
-	for (int i = 1; i < argc; i++) {
-		fputs(stdout, argv[i]);
-	}
-	fputc(stdout, '\n');
-	return 0;
 }
 
 int add_command(char *iden, command_fn entry_point, struct command_map *cmap) {
@@ -657,16 +604,12 @@ int init_shell(uint32_t max_command_count) {
 		return 1;
 	}
 
+	add_command("cd", &cmd_cd, &command_map);
 	add_command("dsel", &cmd_dsel, &command_map);
 	add_command("dinfo", &cmd_dinfo, &command_map);
 	add_command("dlist", &cmd_dlist, &command_map);
 	add_command("dread", &cmd_dread, &command_map);
 	add_command("dformat", &cmd_dformat, &command_map);
-	add_command("ls", &cmd_ls, &command_map);
-	add_command("fcat", &cmd_fcat, &command_map);
-	add_command("fwrite", &cmd_fwrite, &command_map);
-	add_command("rm", &cmd_rm, &command_map);
-	add_command("rmdir", &cmd_rmdir, &command_map);
 	add_command("ps", &cmd_ps, &command_map);
 	add_command("spawn", &cmd_spawn, &command_map);
 	add_command("kill", &cmd_kill, &command_map);
@@ -675,10 +618,8 @@ int init_shell(uint32_t max_command_count) {
 	add_command("shutdown", &cmd_shutdown, &command_map);
 	add_command("reboot", &cmd_reboot, &command_map);
 
-	add_command("clear", &cmd_clear, &command_map);
 	add_command("help", &cmd_help, &command_map);
 	add_command("loop", &cmd_loop, &command_map);
-	add_command("echo", &cmd_echo, &command_map);
 
 	return 0;
 }

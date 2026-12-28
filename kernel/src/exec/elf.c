@@ -1,5 +1,5 @@
 #include "elf.h"
-#include "../drivers/fs/fat32.h"
+#include "../drivers/fs/fs.h"
 #include "../hardware/page_alloc.h"
 #include "../hardware/kalloc.h"
 #include "../libs/stdio.h"
@@ -294,7 +294,7 @@ static int apply_rel_table(uint64_t pml4, uint64_t base, uint64_t rel_addr, uint
 
 int elf_load_path(const char *path, int argc, char *const argv[], elf_image_t *out) {
 	if (!path || !out) return -1;
-	FILE *f = fat32_fopen(path);
+	FILE *f = fs_fopen(path);
 	if (!f) {
 		fprintf(&serial, "elf: cannot open %s\n", path);
 		return -2;
