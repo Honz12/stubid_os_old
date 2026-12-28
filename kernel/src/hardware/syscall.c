@@ -3,7 +3,8 @@
 #include "sched.h"
 #include "fd.h"
 #include "time.h"
-#include "../drivers/fs/fat32.h"
+#include "qemu.h"
+#include "../drivers/fs/fs.h"
 #include "serial.h"
 #include "../libs/stdio.h"
 #include "../libs/string.h"
@@ -72,6 +73,33 @@ static int64_t sys_getpid(void) {
 	return p ? (int64_t)p->pid : -1;
 }
 
+struct utsname_k {
+	char sysname[65];
+	char nodename[65];
+	char release[65];
+	char version[65];
+	char machine[65];
+	char domainname[65];
+};
+
+static void uts_copy(char *dst, const char *src) {
+	size_t i = 0;
+	for (; i < 64 && src[i]; i++) dst[i] = src[i];
+	for (; i < 65; i++) dst[i] = 0;
+}
+
+static int64_t sys_uname(struct utsname_k *u) {
+	if (!u) return -EFAULT;
+	for (size_t i = 0; i < sizeof(*u); i++) ((char *)u)[i] = 0;
+	uts_copy(u->sysname, "StubidOS");
+	uts_copy(u->nodename, "stubid");
+	uts_copy(u->release, "0.1");
+	uts_copy(u->version, "ext2");
+	uts_copy(u->machine, "x86_64");
+	uts_copy(u->domainname, "(none)");
+	return 0;
+}
+
 void syscall_dispatch(struct syscall_regs *r) {
 	struct process *p = sched_current();
 	int64_t ret = -ENOSYS;
@@ -88,19 +116,45 @@ void syscall_dispatch(struct syscall_regs *r) {
 		case 12:  /* brk */         ret = 0; break;
 		case 16:  /* ioctl */       ret = -ENOTTY; break;
 		case 21:  /* access */    { struct { uint64_t _b[18]; } tmp; int64_t r0 = fd_stat_path(p, (const char *)r->rdi, &tmp, sizeof(tmp)); ret = (r0 == 0) ? 0 : r0; break; }
+		case 24:  /* sched_yield */ { sched_yield(); ret = 0; break; }
 		case 32:  /* dup */         ret = fd_dup(p, (int)r->rdi); break;
 		case 33:  /* dup2 */        ret = fd_dup2(p, (int)r->rdi, (int)r->rsi); break;
 		case 35:  /* nanosleep */   ret = 0; break; /* stub */
 		case 39:  /* getpid */      ret = sys_getpid(); break;
 		case 60:  /* exit */        ret = sys_exit((int)r->rdi); break;
+		case 62:  /* kill */        ret = (sched_kill((uint64_t)r->rdi) == 0) ? 0 : -ESRCH; break;
+		case 63:  /* uname */       ret = sys_uname((struct utsname_k *)r->rdi); break;
 		case 72:  /* fcntl */       ret = fd_fcntl(p, (int)r->rdi, (int)r->rsi, (long)r->rdx); break;
+		case 76:  /* truncate */ {
+			/* simple: truncate to 0 only */
+			if ((int64_t)r->rsi != 0) { ret = -EINVAL; break; }
+			FILE *f = NULL;
+			char rp[256]; int rr = fd_resolve_path(p, AT_FDCWD_L, (const char *)r->rdi, rp, sizeof(rp));
+			if (rr != 0) { ret = rr; break; }
+			f = fs_fopen_flags(rp, 0, 1);
+			if (!f) { ret = -ENOENT; break; }
+			fclose(f); ret = 0; break;
+		}
 		case 79:  /* getcwd */      ret = fd_getcwd(p, (char *)r->rdi, (size_t)r->rsi); break;
 		case 80:  /* chdir */       ret = fd_chdir(p, (const char *)r->rdi); break;
-		case 82:  /* rename */      ret = -ENOSYS; break;
+		case 82:  /* rename */      ret = fd_rename(p, (const char *)r->rdi, (const char *)r->rsi); break;
 		case 83:  /* mkdir */       ret = fd_mkdir(p, (const char *)r->rdi); break;
 		case 84:  /* rmdir */       ret = fd_rmdir(p, (const char *)r->rdi); break;
 		case 87:  /* unlink */      ret = fd_unlink(p, (const char *)r->rdi); break;
 		case 89:  /* readlink */    ret = -EINVAL; break; /* no symlinks */
+		case 102: /* getuid */      ret = 0; break;
+		case 104: /* getgid */      ret = 0; break;
+		case 107: /* geteuid */     ret = 0; break;
+		case 108: /* getegid */     ret = 0; break;
+		case 110: /* getppid */     ret = 1; break;
+		case 162: /* sync */        ret = 0; break;
+		case 169: /* reboot */ {
+			/* Linux: reboot(magic1, magic2, cmd, arg). Accept simple use. */
+			uint64_t cmd = r->rdx;
+			if (cmd == 0x01234567) { qemu_reboot(); ret = 0; break; }
+			qemu_shutdown();
+			ret = 0; break;
+		}
 		case 96:  /* gettimeofday */ {
 			struct k_timeval tv; time_gettimeofday(&tv);
 			if (r->rdi) { struct k_timeval *u = (struct k_timeval *)r->rdi; *u = tv; }
@@ -122,7 +176,10 @@ void syscall_dispatch(struct syscall_regs *r) {
 		}
 		case 231: /* exit_group */  ret = sys_exit((int)r->rdi); break;
 		case 257: /* openat */      ret = fd_openat(p, (int)r->rdi, (const char *)r->rsi, (int)r->rdx); break;
+		case 258: /* mkdirat */     ret = fd_mkdirat(p, (int)r->rdi, (const char *)r->rsi); break;
 		case 262: /* newfstatat */  ret = fd_statat(p, (int)r->rdi, (const char *)r->rsi, (void *)r->rdx, 144, (int)r->r10); break;
+		case 263: /* unlinkat */    ret = fd_unlinkat(p, (int)r->rdi, (const char *)r->rsi, (int)r->rdx); break;
+		case 264: /* renameat */    ret = fd_renameat(p, (int)r->rdi, (const char *)r->rsi, (int)r->rdx, (const char *)r->r10); break;
 		default:
 			fprintf(&serial, "syscall: unknown rax=%lu\n", (unsigned long)r->rax);
 			ret = -ENOSYS;

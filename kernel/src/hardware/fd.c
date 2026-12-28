@@ -508,6 +508,13 @@ int fd_mkdir(struct process *p, const char *path) {
 	return fs_mkdir(rpath) == 0 ? 0 : -EIO_L;
 }
 
+int fd_mkdirat(struct process *p, int dirfd, const char *path) {
+	if (!p || !path) return -EINVAL_L;
+	char rpath[256]; int rr = fd_resolve_path(p, dirfd, path, rpath, sizeof(rpath));
+	if (rr != 0) return rr;
+	return fs_mkdir(rpath) == 0 ? 0 : -EIO_L;
+}
+
 int fd_rmdir(struct process *p, const char *path) {
 	if (!p || !path) return -EINVAL_L;
 	char rpath[256]; int rr = fd_resolve_path(p, AT_FDCWD_L, path, rpath, sizeof(rpath));
@@ -525,9 +532,71 @@ int fd_unlink(struct process *p, const char *path) {
 	return fs_remove(rpath) == 0 ? 0 : -ENOENT_L;
 }
 
+int fd_unlinkat(struct process *p, int dirfd, const char *path, int flags) {
+	if (!p || !path) return -EINVAL_L;
+	char rpath[256]; int rr = fd_resolve_path(p, dirfd, path, rpath, sizeof(rpath));
+	if (rr != 0) return rr;
+	/* AT_REMOVEDIR = 0x200 */
+	if (flags & 0x200) {
+		return fs_remove_dir(rpath) == 0 ? 0 : -EIO_L;
+	}
+	fs_dir_t *d = fs_opendir(rpath);
+	if (d) { fs_closedir(d); return -EISDIR_L; }
+	return fs_remove(rpath) == 0 ? 0 : -ENOENT_L;
+}
+
+static int fd_rename_resolved(const char *ro, const char *rn) {
+	if (strcmp(ro, rn) == 0) return 0;
+	fs_dir_t *d = fs_opendir(ro);
+	if (d) { fs_closedir(d); return -EISDIR_L; /* dir rename not supported */ }
+	/* If destination exists as a regular file, remove it. */
+	FILE *dstchk = fs_fopen_flags(rn, 0, 0);
+	if (dstchk) {
+		fclose(dstchk);
+		if (fs_remove(rn) != 0) return -EIO_L;
+	} else {
+		fs_dir_t *dd = fs_opendir(rn);
+		if (dd) { fs_closedir(dd); return -EISDIR_L; }
+	}
+	FILE *in = fs_fopen_flags(ro, 0, 0);
+	if (!in) return -ENOENT_L;
+	FILE *out = fs_fopen_flags(rn, 1, 1);
+	if (!out) { fclose(in); return -EIO_L; }
+	char buf[512];
+	for (;;) {
+		size_t r = fread(buf, 1, sizeof(buf), in);
+		if (r == 0) break;
+		size_t off = 0;
+		while (off < r) {
+			size_t w = fwrite(buf + off, 1, r - off, out);
+			if (w == 0) { fclose(in); fclose(out); return -EIO_L; }
+			off += w;
+		}
+	}
+	fclose(in);
+	fclose(out);
+	if (fs_remove(ro) != 0) return -EIO_L;
+	return 0;
+}
+
 int fd_rename(struct process *p, const char *oldpath, const char *newpath) {
-	(void)p; (void)oldpath; (void)newpath;
-	return -ENOSYS_L; /* rename not implemented */
+	if (!p || !oldpath || !newpath) return -EINVAL_L;
+	char ro[256], rn[256];
+	int rr = fd_resolve_path(p, AT_FDCWD_L, oldpath, ro, sizeof(ro));
+	if (rr != 0) return rr;
+	rr = fd_resolve_path(p, AT_FDCWD_L, newpath, rn, sizeof(rn));
+	if (rr != 0) return rr;
+	return fd_rename_resolved(ro, rn);
+}
+
+int fd_renameat(struct process *p, int olddirfd, const char *oldpath, int newdirfd, const char *newpath) {
+	if (!p || !oldpath || !newpath) return -EINVAL_L;
+	char ro[256], rn[256];
+	int rr = fd_resolve_path(p, olddirfd, oldpath, ro, sizeof(ro));
+	if (rr != 0) return rr;
+	rr = fd_resolve_path(p, newdirfd, newpath, rn, sizeof(rn));
+	if (rr != 0) return rr;
+	return fd_rename_resolved(ro, rn);
 }
 
 int fd_fcntl(struct process *p, int fd, int cmd, long arg) {

@@ -38,18 +38,33 @@ typedef long long stubid_off_t;
 #define SYS_gettimeofday 96
 #define SYS_time        201
 #define SYS_clock_gettime 228
+#define SYS_sched_yield 24
+#define SYS_kill        62
+#define SYS_uname       63
 #define SYS_fcntl       72
+#define SYS_truncate    76
 #define SYS_getcwd      79
 #define SYS_chdir       80
+#define SYS_rename      82
 #define SYS_mkdir       83
 #define SYS_rmdir       84
 #define SYS_unlink      87
 #define SYS_readlink    89
+#define SYS_getuid      102
+#define SYS_getgid      104
+#define SYS_geteuid     107
+#define SYS_getegid     108
+#define SYS_getppid     110
+#define SYS_sync        162
+#define SYS_reboot      169
 #define SYS_arch_prctl  158
 #define SYS_getdents64  217
 #define SYS_exit_group  231
 #define SYS_openat      257
+#define SYS_mkdirat     258
 #define SYS_newfstatat  262
+#define SYS_unlinkat    263
+#define SYS_renameat    264
 
 /* errno (Linux-compatible) */
 #define STUBID_EPERM    1
@@ -130,6 +145,15 @@ struct stubid_dirent64 {
 #define DT_REG     8
 #define DT_DIR     4
 
+struct stubid_utsname {
+    char sysname[65];
+    char nodename[65];
+    char release[65];
+    char version[65];
+    char machine[65];
+    char domainname[65];
+};
+
 /* Raw syscall wrappers */
 long stubid_syscall0(long n);
 long stubid_syscall1(long n, long a1);
@@ -155,6 +179,8 @@ int sys_chdir(const char *path);
 int sys_mkdir(const char *path, int mode);
 int sys_rmdir(const char *path);
 int sys_unlink(const char *path);
+int sys_readlink(const char *path, char *buf, size_t bufsiz);
+int sys_access(const char *path, int mode);
 int sys_ioctl(int fd, unsigned long req, void *arg);
 int sys_getdents64(int fd, void *dirp, size_t count);
 int sys_openat(int dirfd, const char *path, int flags, int mode);
@@ -165,6 +191,21 @@ int sys_nanosleep(const void *req, void *rem);
 int sys_gettimeofday(void *tv, void *tz);
 long sys_time(long *t);
 int sys_clock_gettime(int clk, void *ts);
+int sys_sched_yield(void);
+int sys_kill(stubid_pid_t pid, int sig);
+int sys_uname(struct stubid_utsname *buf);
+int sys_truncate(const char *path, long length);
+int sys_rename(const char *oldpath, const char *newpath);
+int sys_getuid(void);
+int sys_getgid(void);
+int sys_geteuid(void);
+int sys_getegid(void);
+stubid_pid_t sys_getppid(void);
+int sys_sync(void);
+int sys_reboot(unsigned long magic1, unsigned long magic2, unsigned long cmd, void *arg);
+int sys_mkdirat(int dirfd, const char *path, int mode);
+int sys_unlinkat(int dirfd, const char *path, int flags);
+int sys_renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
 void sys_exit(int status) __attribute__((noreturn));
 void sys_exit_group(int status) __attribute__((noreturn));
 long sys_arch_prctl(int code, unsigned long addr);

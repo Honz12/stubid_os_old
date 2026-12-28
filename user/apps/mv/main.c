@@ -1,12 +1,14 @@
 #include <syscalls.h>
 #include <stdio.h>
 
-/* No rename syscall available: copy+unlink fallback for regular files. */
+/* Try rename syscall first; fallback to copy+unlink for regular files. */
 int main(int argc, char **argv) {
 	if (argc != 3) {
 		printf("usage: mv <src> <dst>\n");
 		return 1;
 	}
+	if (sys_rename(argv[1], argv[2]) == 0) return 0;
+
 	struct stubid_stat st;
 	if (sys_stat(argv[1], &st) == 0 && (st.st_mode & 0170000) == 0040000) {
 		printf("mv: '%s' is a directory (rename not supported)\n", argv[1]);
