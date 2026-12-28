@@ -53,6 +53,11 @@ int putchar(int c);
 int puts(const char *s);
 int printf(const char *fmt, ...);
 
+int fgetc(FILE *stream);
+int getc(FILE *stream);
+int getchar(void);
+int ungetc(int c, FILE *stream);
+
 #include <stdarg.h>
 int vfprintf(FILE *stream, const char *fmt, va_list args);
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list args);

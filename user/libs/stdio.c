@@ -274,6 +274,33 @@ int puts(const char *s) {
 	return fputc('\n', stdout);
 }
 
+int fgetc(FILE *stream) {
+	unsigned char ch;
+	if (!stream) return EOF;
+	if (fread(&ch, 1, 1, stream) != 1) return EOF;
+	return (int)ch;
+}
+
+int getc(FILE *stream) {
+	return fgetc(stream);
+}
+
+int getchar(void) {
+	return fgetc(stdin);
+}
+
+int ungetc(int c, FILE *stream) {
+	if (c == EOF || !stream || !stream->readable) return EOF;
+	/* simple pushback: if there is room before buf_pos, rewind */
+	if (stream->buf_pos > 0) {
+		stream->buf_pos--;
+		stream->buf[stream->buf_pos] = (unsigned char)c;
+		stream->eof = 0;
+		return (unsigned char)c;
+	}
+	return EOF;
+}
+
 static size_t format_uint(char *buf, size_t cap, uint64_t val, unsigned int base, int uppercase) {
 	const char *digits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
 	size_t idx = 0;
